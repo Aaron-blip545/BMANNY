@@ -113,6 +113,7 @@ export default function HomeScreen() {
   const [apiCategories, setApiCategories] = useState<string[]>([]);
   const [carouselIndex, setCarouselIndex] = useState(0);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [showInquiryPicker, setShowInquiryPicker] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -502,15 +503,15 @@ export default function HomeScreen() {
             </View>
 
             <Text style={[styles.starterHeroTitle, { color: colors.text }]}>
-              Launch your own brand from ₱3,950 down payment
+              Build your own wellness brand with BMANNY
             </Text>
             <Text style={[styles.starterHeroSub, { color: colors.textSecondary }]}>
-              Start with as low as 100 pouches (10–15 days). No logo yet? Our Sales team will guide you step-by-step.
+              Start with as low as 100 units across our herbal drinks, capsules, and oils (10–15 days). No logo yet? Our Sales team will guide you step-by-step.
             </Text>
 
             <View style={styles.starterStepsRow}>
               {[
-                { num: '1', label: 'Pick Package' },
+                { num: '1', label: 'Pick Item' },
                 { num: '2', label: 'Free Quote' },
                 { num: '3', label: '50% Down' },
                 { num: '4', label: 'Delivery' },
@@ -534,22 +535,7 @@ export default function HomeScreen() {
               <TouchableOpacity
                 style={styles.starterPrimaryBtn}
                 activeOpacity={0.85}
-                onPress={() => {
-                  const ashigo =
-                    products.find((p) => p.name?.toLowerCase().includes('ashigo')) ||
-                    products[0];
-                  if (ashigo) {
-                    router.push({
-                      pathname: '/product-customization',
-                      params: {
-                        id: String(ashigo.id || ashigo.product_type_id || 1),
-                        name: ashigo.name,
-                      },
-                    });
-                  } else {
-                    router.push('/product-customization');
-                  }
-                }}
+                onPress={() => setShowInquiryPicker(true)}
               >
                 <Ionicons name="sparkles-outline" size={15} color="#ffffff" />
                 <Text style={styles.starterPrimaryBtnText}>Start Free Inquiry</Text>
@@ -905,6 +891,120 @@ export default function HomeScreen() {
               })
             )}
           </ScrollView>
+        </View>
+      </Modal>
+
+      {/* Product & Category Picker Modal for "Start Free Inquiry" */}
+      <Modal
+        visible={showInquiryPicker}
+        transparent
+        statusBarTranslucent
+        animationType="slide"
+        onRequestClose={() => setShowInquiryPicker(false)}
+      >
+        <View style={styles.pickerOverlay}>
+          <View style={[styles.pickerSheet, { backgroundColor: colors.card }]}>
+            <View style={[styles.pickerHandle, { backgroundColor: colors.border }]} />
+            <View style={styles.pickerHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.pickerTitle, { color: colors.text }]}>
+                  Choose a Product to Inquire
+                </Text>
+                <Text style={[styles.pickerSub, { color: colors.textSecondary }]}>
+                  Select any item by category to customize your brand &amp; get a free quote
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={[styles.pickerCloseBtn, { borderColor: colors.border }]}
+                onPress={() => setShowInquiryPicker(false)}
+              >
+                <Ionicons name="close" size={20} color={colors.text} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.pickerScroll}
+            >
+              {(() => {
+                const grouped: Record<string, CatalogProductItem[]> = {};
+                products.forEach((p) => {
+                  const cat = p.category || 'General';
+                  if (!grouped[cat]) grouped[cat] = [];
+                  grouped[cat].push(p);
+                });
+                const entries = Object.entries(grouped);
+                if (entries.length === 0) {
+                  return (
+                    <Text style={[styles.pickerEmpty, { color: colors.textSecondary }]}>
+                      No catalog products loaded yet. Pull down on Home to refresh.
+                    </Text>
+                  );
+                }
+                return entries.map(([cat, items]) => (
+                  <View key={cat} style={styles.pickerCategoryBlock}>
+                    <View style={styles.pickerCategoryRow}>
+                      <Ionicons name={getCategoryIcon(cat)} size={14} color="#2196F3" />
+                      <Text style={[styles.pickerCategoryTitle, { color: colors.textSecondary }]}>
+                        {cat}
+                      </Text>
+                    </View>
+                    {items.map((prod, pIdx) => (
+                      <TouchableOpacity
+                        key={String(prod.id || prod.product_type_id || pIdx)}
+                        style={[
+                          styles.pickerItemRow,
+                          {
+                            backgroundColor: isDarkMode ? 'rgba(255,255,255,0.04)' : '#f8fafc',
+                            borderColor: colors.border,
+                          },
+                        ]}
+                        activeOpacity={0.8}
+                        onPress={() => {
+                          setShowInquiryPicker(false);
+                          router.push({
+                            pathname: '/product-customization',
+                            params: {
+                              id: String(prod.id || prod.product_type_id || 1),
+                              name: prod.name,
+                            },
+                          } as any);
+                        }}
+                      >
+                        <Image
+                          source={getProductImage(prod, pIdx)}
+                          style={styles.pickerItemImg}
+                        />
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.pickerItemName, { color: colors.text }]} numberOfLines={1}>
+                            {prod.name}
+                          </Text>
+                          <Text style={[styles.pickerItemMeta, { color: colors.textSecondary }]}>
+                            {prod.price && prod.price !== '₱0.00' ? `SRP ${prod.price}` : 'Custom Quote'} · MOQ {prod.moq || '100 units'}
+                          </Text>
+                        </View>
+                        <Ionicons name="chevron-forward" size={18} color="#2196F3" />
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                ));
+              })()}
+
+              <TouchableOpacity
+                style={styles.pickerCustomBtn}
+                activeOpacity={0.85}
+                onPress={() => {
+                  setShowInquiryPicker(false);
+                  router.push('/request-product');
+                }}
+              >
+                <Ionicons name="flask-outline" size={17} color="#ffffff" />
+                <Text style={styles.pickerCustomBtnText}>
+                  Don't see your product? Request a New Product
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
         </View>
       </Modal>
     </KeyboardAvoidingView>
@@ -1453,6 +1553,111 @@ const styles = StyleSheet.create({
   requestProductBtnText: {
     color: '#ffffff',
     fontSize: 12.5,
+    fontWeight: '800',
+  },
+  pickerOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    justifyContent: 'flex-end',
+  },
+  pickerSheet: {
+    maxHeight: '82%',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    paddingBottom: 24,
+  },
+  pickerHandle: {
+    width: 44,
+    height: 4,
+    borderRadius: 3,
+    alignSelf: 'center',
+    marginBottom: 14,
+  },
+  pickerHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    marginBottom: 14,
+  },
+  pickerTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  pickerSub: {
+    fontSize: 12,
+    marginTop: 2,
+    lineHeight: 17,
+  },
+  pickerCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pickerScroll: {
+    paddingBottom: 16,
+  },
+  pickerEmpty: {
+    textAlign: 'center',
+    paddingVertical: 28,
+    fontSize: 13,
+  },
+  pickerCategoryBlock: {
+    marginBottom: 14,
+  },
+  pickerCategoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 7,
+  },
+  pickerCategoryTitle: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  pickerItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderRadius: 13,
+    padding: 10,
+    marginBottom: 8,
+  },
+  pickerItemImg: {
+    width: 48,
+    height: 48,
+    borderRadius: 10,
+    resizeMode: 'cover',
+  },
+  pickerItemName: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  pickerItemMeta: {
+    fontSize: 11.5,
+    marginTop: 2,
+  },
+  pickerCustomBtn: {
+    marginTop: 4,
+    backgroundColor: '#10b981',
+    borderRadius: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  pickerCustomBtnText: {
+    color: '#ffffff',
+    fontSize: 13,
     fontWeight: '800',
   },
 });
