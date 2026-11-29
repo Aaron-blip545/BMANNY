@@ -13,6 +13,7 @@ class DatabaseSeeder extends Seeder
             ProductSeeder::class,
             RawMaterialsAndBomSeeder::class,
             AshigoPackageSeeder::class,
+            SampleCategoryProductsSeeder::class,
         ]);
     }
 }

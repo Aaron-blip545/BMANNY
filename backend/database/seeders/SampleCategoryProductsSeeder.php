@@ -12,8 +12,9 @@ class SampleCategoryProductsSeeder extends Seeder
 {
     public function run(): void
     {
-        // Deactivate blank/test duplicates so each category displays 1 clean product
-        ProductType::whereIn('product_type_id', [1, 5, 7])->update(['is_active' => false]);
+        // Only deactivate known blank/test placeholders by exact name (never AshigoPlus)
+        ProductType::whereIn('name', ['Coffee Mix', 'Soya Drink', 'AshigoTestCoffee'])
+            ->update(['is_active' => false]);
 
         $matAcai = Product::where('sku', 'R-ACAI-EXT')->first() ?? Product::where('stock_quantity', '>', 5)->first();
         $matBottle = Product::where('sku', 'PKG-BTL-004')->first();
@@ -87,10 +88,9 @@ class SampleCategoryProductsSeeder extends Seeder
         ];
 
         foreach ($samples as $item) {
-            $pt = ProductType::find($item['id']);
-            if (! $pt) {
-                $pt = new ProductType();
-            }
+            $pt = ProductType::where('product_code', $item['code'])
+                ->orWhere('name', $item['name'])
+                ->first() ?? new ProductType();
 
             $pt->fill([
                 'name'                    => $item['name'],
