@@ -118,9 +118,11 @@ class ProductManagementController extends Controller
         sort($categories);
 
         // All available raw materials for the BOM builder (strictly raw materials, no P- packaging)
-        $rawMaterials = Product::orderBy('name')
+        $rawMaterials = Product::with('category:category_id,name')
+            ->orderBy('name')
             ->get([
                 'product_id',
+                'category_id',
                 'sku',
                 'name',
                 'price',
@@ -134,6 +136,7 @@ class ProductManagementController extends Controller
                     'product_id'      => $item->product_id,
                     'sku'             => $item->sku,
                     'name'            => $item->name,
+                    'category'        => $item->category?->name ?? 'Uncategorized',
                     'rate'            => (float) $item->price,
                     'unit_of_measure' => $item->unit_of_measure ?? 'kg',
                     'stock_quantity'  => (float) $item->stock_quantity,

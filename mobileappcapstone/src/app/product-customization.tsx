@@ -220,6 +220,7 @@ export default function ProductCustomizationScreen() {
     [breakdownPackageId, PACKAGES],
   );
   const isAshigo = productName.toLowerCase().includes("ashigo");
+  const [productDescription, setProductDescription] = useState("");
   const [compareOpen, setCompareOpen] = useState(false);
   const [targetSrpInput, setTargetSrpInput] = useState("250");
   const [showRoiHelp, setShowRoiHelp] = useState(false);
@@ -279,6 +280,7 @@ export default function ProductCustomizationScreen() {
           setProductName(p.name || productName);
           setCode(p.product_code || code);
           setImage(p.image_url || image);
+          setProductDescription(p.description || "");
           if (Array.isArray(p.packages) && p.packages.length)
             setPackageOptions(
               p.packages.map((x: any) => {
@@ -485,7 +487,7 @@ export default function ProductCustomizationScreen() {
             contentContainerStyle={s.content}
             keyboardShouldPersistTaps="handled"
           >
-            {!isAshigo ? (
+            {PACKAGES.length === 0 ? (
               <View
                 style={[
                   s.notice,
@@ -502,8 +504,7 @@ export default function ProductCustomizationScreen() {
                     Packages are being prepared
                   </Text>
                   <Text style={[s.noticeText, { color: colors.textSecondary }]}>
-                    The new package inquiry flow is configured for AshigoPlus
-                    Coffee Drink Mix only.
+                    No active rebranding packages are configured for {productName} yet.
                   </Text>
                 </View>
               </View>
@@ -539,7 +540,10 @@ export default function ProductCustomizationScreen() {
                     </Text>
                     <Text style={s.code}>{code}</Text>
                     <Text style={[s.info, { color: colors.textSecondary }]}>
-                      Purple corn coffee blend with premium herbal ingredients.
+                      {productDescription ||
+                        (isAshigo
+                          ? "Purple corn coffee blend with premium herbal ingredients."
+                          : "Ready-to-rebrand BMANNY formulation with customizable packaging.")}
                     </Text>
                   </View>
                 </View>

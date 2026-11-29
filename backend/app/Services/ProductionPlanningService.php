@@ -10,11 +10,119 @@ class ProductionPlanningService
 {
     public const DEFAULT_DAILY_CAPACITY = 500;
 
+    public const RUSH_DAYS_THRESHOLD = 3;
+    public const HIGH_DAYS_THRESHOLD = 7;
+
     private const PRIORITY_RANK = [
         'rush'   => 3,
         'high'   => 2,
         'normal' => 1,
     ];
+
+    /**
+     * Compute the automatic priority tier from a target completion / lead-time deadline:
+     *  - <= 3 days left (or overdue) => rush
+     *  - 4 to 7 days left            => high
+     *  - > 7 days left               => normal
+     */
+    public static function computeLeadTimePriority(?Carbon $targetDate): array
+    {
+        if (! $targetDate) {
+            return ['priority' => 'normal', 'days_remaining' => null, 'label' => 'Standard lead time'];
+        }
+
+        $daysRemaining = (int) Carbon::today()->diffInDays($targetDate->copy()->startOfDay(), false);
+
+        if ($daysRemaining <= self::RUSH_DAYS_THRESHOLD) {
+            return [
+                'priority'       => 'rush',
+                'days_remaining' => $daysRemaining,
+                'label'          => $daysRemaining < 0
+                    ? 'Overdue by ' . abs($daysRemaining) . 'd · Auto-Rush'
+                    : ($daysRemaining === 0 ? 'Due today · Auto-Rush' : "{$daysRemaining}d left · Auto-Rush"),
+            ];
+        }
+
+        if ($daysRemaining <= self::HIGH_DAYS_THRESHOLD) {
+            return [
+                'priority'       => 'high',
+                'days_remaining' => $daysRemaining,
+                'label'          => "{$daysRemaining}d left · Auto-High",
+            ];
+        }
+
+        return [
+            'priority'       => 'normal',
+            'days_remaining' => $daysRemaining,
+            'label'          => "{$daysRemaining}d left",
+        ];
+    }
+
+    /**
+     * Return the higher priority between a current/manual priority and a lead-time priority.
+     */
+    public static function escalatePriority(string $current, string $computed): string
+    {
+        $currRank = self::PRIORITY_RANK[$current] ?? 1;
+        $compRank = self::PRIORITY_RANK[$computed] ?? 1;
+
+        return $compRank > $currRank ? $computed : $current;
+    }
+
+    /**
+     * Automatically escalate active production schedules and orders whose remaining
+     * lead time has entered the High (<=7d) or Rush (<=3d) window.
+     */
+    public static function syncLeadTimePriorities(): int
+    {
+        $updated = 0;
+
+        $activeSchedules = ProductionSchedule::with('order')
+            ->whereIn('production_status', ['scheduled', 'in_progress', 'delayed'])
+            ->whereNotNull('target_end_date')
+            ->get();
+
+        foreach ($activeSchedules as $schedule) {
+            $calc = self::computeLeadTimePriority(Carbon::parse($schedule->target_end_date));
+            $nextPriority = self::escalatePriority($schedule->priority ?? 'normal', $calc['priority']);
+
+            if ($nextPriority !== $schedule->priority) {
+                $schedule->update(['priority' => $nextPriority]);
+                $updated++;
+            }
+
+            if ($schedule->order && ! in_array($schedule->order->status, ['completed', 'cancelled'], true)) {
+                $nextOrderPriority = self::escalatePriority($schedule->order->priority ?? 'normal', $nextPriority);
+                if ($nextOrderPriority !== $schedule->order->priority) {
+                    $schedule->order->update(['priority' => $nextOrderPriority]);
+                }
+            }
+        }
+
+        // Also escalate active unscheduled orders approaching their lead-time deadline
+        $scheduledOrderIds = $activeSchedules->pluck('order_id')->unique()->all();
+        $unscheduledOrders = Order::with(['quotation.inquiry.customizations', 'quotation.inquiry.productRequestReview.suggestedVariant.productType'])
+            ->whereIn('status', ['approved', 'in_production'])
+            ->whereNotIn('order_id', $scheduledOrderIds)
+            ->get();
+
+        foreach ($unscheduledOrders as $order) {
+            $target = $order->estimated_completion_date
+                ? Carbon::parse($order->estimated_completion_date)
+                : ($order->created_at
+                    ? $order->created_at->copy()->addDays((int) (InventoryService::resolveOrderProductType($order)?->lead_time_days ?? 14))
+                    : null);
+
+            $calc = self::computeLeadTimePriority($target);
+            $nextPriority = self::escalatePriority($order->priority ?? 'normal', $calc['priority']);
+            if ($nextPriority !== $order->priority) {
+                $order->update(['priority' => $nextPriority]);
+                $updated++;
+            }
+        }
+
+        return $updated;
+    }
 
     /**
      * Estimate production start, completion, and delivery/pickup dates for an order

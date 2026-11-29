@@ -202,13 +202,24 @@ export default function OrdersScreen() {
   }>({ visible: false, balance: null, quantityText: '', submitting: false });
 
   // Cancel-with-reason modal state
+  const CLIENT_CANCEL_REASONS = [
+    'Pricing too high',
+    'MOQ too high',
+    'Lead time too long',
+    'Found another supplier',
+    'Budget constraints',
+    'Changed business plans',
+    'Other',
+  ] as const;
+
   const [cancelModal, setCancelModal] = useState<{
     visible: boolean;
     inquiryId: number | null;
     title: string;
+    selectedReason: string;
     reason: string;
     submitting: boolean;
-  }>({ visible: false, inquiryId: null, title: '', reason: '', submitting: false });
+  }>({ visible: false, inquiryId: null, title: '', selectedReason: '', reason: '', submitting: false });
 
   const statusTabs = [
     { id: 'all', label: 'All Orders' },
@@ -357,22 +368,34 @@ export default function OrdersScreen() {
   };
 
   const openCancelModal = (inq: Inquiry, title: string) => {
-    setCancelModal({ visible: true, inquiryId: inq.inquiry_id, title, reason: '', submitting: false });
+    setCancelModal({ visible: true, inquiryId: inq.inquiry_id, title, selectedReason: '', reason: '', submitting: false });
   };
 
   const closeCancelModal = () => {
     if (cancelModal.submitting) return;
-    setCancelModal(prev => ({ ...prev, visible: false, reason: '' }));
+    setCancelModal(prev => ({ ...prev, visible: false, selectedReason: '', reason: '' }));
   };
 
+  const canSubmitCancel =
+    Boolean(cancelModal.selectedReason) &&
+    (cancelModal.selectedReason !== 'Other' || cancelModal.reason.trim().length >= 5);
+
   const submitCancel = async () => {
-    const { inquiryId, reason } = cancelModal;
-    if (!inquiryId || reason.trim().length < 5) return;
+    const { inquiryId, selectedReason, reason } = cancelModal;
+    if (!inquiryId || !canSubmitCancel) return;
+    const extra = reason.trim();
+    const finalReason =
+      selectedReason === 'Other'
+        ? extra
+        : extra
+          ? `${selectedReason} — ${extra}`
+          : selectedReason;
+
     setCancelModal(prev => ({ ...prev, submitting: true }));
     try {
-      await cancelInquiry(inquiryId, reason.trim());
+      await cancelInquiry(inquiryId, finalReason);
       await loadAll();
-      setCancelModal({ visible: false, inquiryId: null, title: '', reason: '', submitting: false });
+      setCancelModal({ visible: false, inquiryId: null, title: '', selectedReason: '', reason: '', submitting: false });
     } catch (err: any) {
       setCancelModal(prev => ({ ...prev, submitting: false }));
       Alert.alert('Unable to Cancel', err.message || 'Something went wrong. Please try again.');
@@ -1275,16 +1298,50 @@ export default function OrdersScreen() {
               "{cancelModal.title}"
             </Text>
 
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <Text style={[styles.modalLabel, { color: colors.text, marginBottom: 0 }]}>
-                Reason for cancellation <Text style={{ color: '#E53935' }}>*</Text>
+            <Text style={[styles.modalLabel, { color: colors.text, marginBottom: 8 }]}>
+              Why are you cancelling? <Text style={{ color: '#E53935' }}>*</Text>
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+              {CLIENT_CANCEL_REASONS.map((choice) => {
+                const active = cancelModal.selectedReason === choice;
+                return (
+                  <TouchableOpacity
+                    key={choice}
+                    disabled={cancelModal.submitting}
+                    onPress={() => setCancelModal((prev) => ({ ...prev, selectedReason: choice }))}
+                    style={{
+                      borderWidth: 1.5,
+                      borderColor: active ? '#E53935' : colors.border,
+                      backgroundColor: active ? '#E53935' : colors.background,
+                      borderRadius: 20,
+                      paddingHorizontal: 12,
+                      paddingVertical: 7,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: active ? '#ffffff' : colors.text,
+                      }}
+                    >
+                      {choice}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <Text style={[styles.modalLabel, { color: colors.text, marginBottom: 0, fontSize: 12.5 }]}>
+                {cancelModal.selectedReason === 'Other' ? 'Please specify your reason *' : 'Additional details (optional)'}
               </Text>
               <Text
                 style={{
-                  fontSize: 12,
+                  fontSize: 11.5,
                   fontWeight: '700',
                   color:
-                    cancelModal.reason.length === 0
+                    cancelModal.selectedReason !== 'Other' || cancelModal.reason.length === 0
                       ? 'transparent'
                       : cancelModal.reason.trim().length >= 5
                         ? '#10b981'
@@ -1298,28 +1355,35 @@ export default function OrdersScreen() {
               style={[
                 styles.modalInput,
                 {
+                  minHeight: 74,
                   backgroundColor: colors.background,
                   borderColor:
-                    cancelModal.reason.trim().length >= 5
-                      ? '#10b981'
-                      : cancelModal.reason.trim().length > 0
-                        ? '#E53935'
-                        : colors.border,
+                    cancelModal.selectedReason === 'Other'
+                      ? cancelModal.reason.trim().length >= 5
+                        ? '#10b981'
+                        : cancelModal.reason.trim().length > 0
+                          ? '#E53935'
+                          : colors.border
+                      : colors.border,
                   color: colors.text,
                 },
               ]}
-              placeholder="e.g. Changed my mind, found another supplier…"
+              placeholder={
+                cancelModal.selectedReason === 'Other'
+                  ? 'Tell us your reason (at least 5 characters)…'
+                  : 'Optional note for our Sales team…'
+              }
               placeholderTextColor={colors.textSecondary}
               multiline
-              numberOfLines={4}
+              numberOfLines={3}
               textAlignVertical="top"
               value={cancelModal.reason}
               onChangeText={(text) => setCancelModal(prev => ({ ...prev, reason: text }))}
               editable={!cancelModal.submitting}
-              maxLength={1000}
+              maxLength={500}
             />
-            <View style={{ minHeight: 20 }}>
-              {cancelModal.reason.trim().length > 0 && cancelModal.reason.trim().length < 5 && (
+            <View style={{ minHeight: 18 }}>
+              {cancelModal.selectedReason === 'Other' && cancelModal.reason.trim().length > 0 && cancelModal.reason.trim().length < 5 && (
                 <Text style={styles.modalInputHint}>Please provide at least 5 characters.</Text>
               )}
             </View>
@@ -1336,10 +1400,10 @@ export default function OrdersScreen() {
                 style={[
                   styles.modalBtn,
                   styles.modalBtnDanger,
-                  (cancelModal.reason.trim().length < 5 || cancelModal.submitting) && styles.modalBtnDisabled,
+                  (!canSubmitCancel || cancelModal.submitting) && styles.modalBtnDisabled,
                 ]}
                 onPress={submitCancel}
-                disabled={cancelModal.reason.trim().length < 5 || cancelModal.submitting}
+                disabled={!canSubmitCancel || cancelModal.submitting}
               >
                 <Text style={styles.modalBtnDangerText}>
                   {cancelModal.submitting ? 'Cancelling…' : 'Confirm Cancel'}

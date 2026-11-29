@@ -365,6 +365,32 @@ export async function uploadInquiryDesign(inquiryId: number, imageUri: string) {
     });
 }
 
+export async function submitOrderDesignUpdate(
+    orderId: number,
+    payload: { brandName?: string; designNotes?: string; imageUri?: string | null }
+) {
+    const token = await getToken();
+    const form = new FormData();
+    if (payload.brandName?.trim()) form.append('brand_name', payload.brandName.trim());
+    if (payload.designNotes?.trim()) form.append('design_notes', payload.designNotes.trim());
+    if (payload.imageUri) {
+        const name = `order-logo-${orderId}-${Date.now()}.jpg`;
+        form.append('design', { uri: payload.imageUri, name, type: 'image/jpeg' } as any);
+    }
+    return new Promise<any>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${API_BASE_URL}/orders/${orderId}/design-update`);
+        xhr.setRequestHeader('Accept', 'application/json');
+        if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        xhr.onload = () =>
+            xhr.status >= 200 && xhr.status < 300
+                ? resolve(JSON.parse(xhr.responseText || '{}'))
+                : reject(new Error(JSON.parse(xhr.responseText || '{}').message || 'Could not send design update.'));
+        xhr.onerror = () => reject(new Error('Network request failed.'));
+        xhr.send(form as any);
+    });
+}
+
 /**
  * Fetch all orders belonging to the authenticated customer.
  */

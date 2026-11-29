@@ -483,6 +483,28 @@ export default function ProductionSchedulesPage({ schedules, unscheduledOrders, 
                                                     >
                                                         {sched.priority}
                                                     </span>
+                                                    {(() => {
+                                                        if (['completed', 'cancelled'].includes(sched.production_status)) return null;
+                                                        const today = new Date();
+                                                        today.setHours(0, 0, 0, 0);
+                                                        const target = new Date(`${sched.target_end_date}T00:00:00`);
+                                                        const daysLeft = Math.round((target.getTime() - today.getTime()) / 86400000);
+                                                        const label =
+                                                            daysLeft < 0
+                                                                ? `${Math.abs(daysLeft)}d overdue · Auto-Rush`
+                                                                : daysLeft === 0
+                                                                  ? 'Due today · Auto-Rush'
+                                                                  : daysLeft <= 3
+                                                                    ? `${daysLeft}d left · Auto-Rush`
+                                                                    : daysLeft <= 7
+                                                                      ? `${daysLeft}d left · Auto-High`
+                                                                      : `${daysLeft}d left`;
+                                                        return (
+                                                            <span className="mt-1 block text-[10px] font-medium text-muted-foreground">
+                                                                {label}
+                                                            </span>
+                                                        );
+                                                    })()}
                                                 </td>
                                                 <td className="border-y border-border/70 p-4 font-mono text-xs font-semibold text-foreground">
                                                     {sched.planned_quantity.toLocaleString()} units
@@ -507,22 +529,81 @@ export default function ProductionSchedulesPage({ schedules, unscheduledOrders, 
                                                         : 'Not started'}
                                                 </td>
                                                 <td className="rounded-r-xl border-y border-r border-border/70 p-4">
-                                                    <select
-                                                        value={sched.production_status}
-                                                        onChange={(e) =>
-                                                            updateScheduleStatus(sched.schedule_id, e.target.value)
-                                                        }
-                                                        className={cn(
-                                                            'h-8 rounded-lg px-2.5 text-xs font-semibold capitalize border border-border/60 focus:outline-none focus:ring-1 focus:ring-primary',
-                                                            scheduleStatusBadge(sched.production_status, sched.is_overdue),
+                                                    <div className="flex flex-col items-start gap-2">
+                                                        <span
+                                                            className={cn(
+                                                                'inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold capitalize',
+                                                                scheduleStatusBadge(sched.production_status, sched.is_overdue),
+                                                            )}
+                                                        >
+                                                            {sched.production_status.replace('_', ' ')}
+                                                        </span>
+
+                                                        {sched.production_status === 'scheduled' && (
+                                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    className="h-7 rounded-md bg-blue-600 px-2.5 text-[11px] font-bold text-white hover:bg-blue-700"
+                                                                    onClick={() => updateScheduleStatus(sched.schedule_id, 'in_progress')}
+                                                                >
+                                                                    Start Production
+                                                                </Button>
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    variant="outline"
+                                                                    className="h-7 rounded-md border-amber-500/40 px-2 text-[11px] font-semibold text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                                                                    onClick={() => updateScheduleStatus(sched.schedule_id, 'delayed')}
+                                                                >
+                                                                    Delay
+                                                                </Button>
+                                                            </div>
                                                         )}
-                                                    >
-                                                        <option value="scheduled">Scheduled</option>
-                                                        <option value="in_progress">In Progress</option>
-                                                        <option value="delayed">Delayed</option>
-                                                        <option value="completed">Completed</option>
-                                                        <option value="cancelled">Cancelled</option>
-                                                    </select>
+
+                                                        {sched.production_status === 'in_progress' && (
+                                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    className="h-7 rounded-md bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                                                                    onClick={() => updateScheduleStatus(sched.schedule_id, 'completed')}
+                                                                >
+                                                                    Complete Batch
+                                                                </Button>
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    variant="outline"
+                                                                    className="h-7 rounded-md border-amber-500/40 px-2 text-[11px] font-semibold text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                                                                    onClick={() => updateScheduleStatus(sched.schedule_id, 'delayed')}
+                                                                >
+                                                                    Mark Delayed
+                                                                </Button>
+                                                            </div>
+                                                        )}
+
+                                                        {sched.production_status === 'delayed' && (
+                                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    className="h-7 rounded-md bg-blue-600 px-2.5 text-[11px] font-bold text-white hover:bg-blue-700"
+                                                                    onClick={() => updateScheduleStatus(sched.schedule_id, 'in_progress')}
+                                                                >
+                                                                    Resume Production
+                                                                </Button>
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    className="h-7 rounded-md bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                                                                    onClick={() => updateScheduleStatus(sched.schedule_id, 'completed')}
+                                                                >
+                                                                    Complete Batch
+                                                                </Button>
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                 </td>
                                             </tr>
                                         ))}

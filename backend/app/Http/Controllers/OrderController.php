@@ -240,4 +240,110 @@ class OrderController extends Controller
 
         return response()->json($orders);
     }
+
+    /**
+     * Allow a client to submit or update their Brand Name, Logo/Artwork, or
+     * label/customization design request AFTER paying (while order is active).
+     * POST /api/orders/{order_id}/design-update
+     */
+    public function submitDesignUpdate(Request $request, $order_id)
+    {
+        $request->validate([
+            'brand_name'   => ['nullable', 'string', 'max:150'],
+            'design_notes' => ['nullable', 'string', 'max:2000'],
+            'design'       => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+        ]);
+
+        if (! $request->filled('brand_name') && ! $request->filled('design_notes') && ! $request->hasFile('design')) {
+            return response()->json([
+                'message' => 'Please enter a brand name, design request notes, or attach a logo image.',
+            ], 422);
+        }
+
+        $client = $request->user()->businessClient;
+        if (! $client) {
+            return response()->json(['message' => 'Business client profile not found.'], 422);
+        }
+
+        $order = Order::with(['quotation.inquiry.customizations', 'client'])
+            ->where('order_id', $order_id)
+            ->where('client_id', $client->client_id)
+            ->firstOrFail();
+
+        if (in_array($order->status, ['completed', 'cancelled', 'delivered'], true)) {
+            return response()->json([
+                'message' => 'Design updates are no longer allowed once an order is delivered, completed, or cancelled.',
+            ], 422);
+        }
+
+        $customization = $order->quotation?->inquiry?->customizations?->first();
+        if (! $customization && $order->quotation?->inquiry) {
+            $customization = \App\Models\InquiryCustomization::create([
+                'inquiry_id'         => $order->quotation->inquiry->inquiry_id,
+                'customization_type' => 'Post-Payment Brand & Design Request',
+                'packaging_type'     => 'Standard',
+            ]);
+        }
+
+        $designUrl = null;
+        if ($customization) {
+            $updates = [];
+
+            if ($request->hasFile('design')) {
+                $path = $request->file('design')->store('inquiry-designs', 'public');
+                $updates['design_file_path'] = $path;
+                $designUrl = asset('storage/' . $path);
+            }
+
+            $existingNotes = trim((string) ($customization->client_notes ?? ''));
+            $brandName = trim((string) $request->input('brand_name', ''));
+            $designNotes = trim((string) $request->input('design_notes', ''));
+
+            if ($brandName !== '') {
+                if (preg_match('/(^|\|\s*)Brand:\s*[^|]+/i', $existingNotes)) {
+                    $existingNotes = preg_replace('/(^|\|\s*)Brand:\s*[^|]+/i', '$1Brand: ' . $brandName, $existingNotes, 1);
+                } else {
+                    $existingNotes = $existingNotes !== '' ? $existingNotes . ' | Brand: ' . $brandName : 'Brand: ' . $brandName;
+                }
+            }
+
+            if ($designNotes !== '') {
+                $entry = 'Post-Payment Design Request (' . now()->format('M d, Y') . '): ' . $designNotes;
+                $existingNotes = $existingNotes !== '' ? $existingNotes . ' | ' . $entry : $entry;
+            }
+
+            if ($existingNotes !== '') {
+                $updates['client_notes'] = $existingNotes;
+            }
+
+            if (! empty($updates)) {
+                $customization->update($updates);
+            }
+        }
+
+        $clientName = $client->business_name ?: $request->user()->full_name;
+        $summaryParts = array_filter([
+            $request->filled('brand_name') ? 'Brand: ' . trim($request->input('brand_name')) : null,
+            $request->hasFile('design') ? 'Logo/Artwork uploaded' : null,
+            $request->filled('design_notes') ? 'Design notes updated' : null,
+        ]);
+
+        NotificationService::sendToRoles(
+            ['sales_agent', 'order_manager', 'product_controller', 'admin'],
+            'order',
+            "Post-Payment Design Update — Order #{$order->order_id}",
+            "{$clientName} submitted brand/logo details (" . implode(', ', $summaryParts) . ").",
+            [
+                'order_id'   => $order->order_id,
+                'inquiry_id' => $order->quotation?->inquiry?->inquiry_id,
+            ]
+        );
+
+        return response()->json([
+            'message'      => 'Your brand name, logo, and design request have been sent to Sales and Production.',
+            'design_url'   => $designUrl ?? ($customization?->design_file_path ? asset('storage/' . $customization->design_file_path) : null),
+            'brand_name'   => $request->filled('brand_name') ? trim($request->input('brand_name')) : null,
+            'client_notes' => $customization?->client_notes,
+        ]);
+    }
 }

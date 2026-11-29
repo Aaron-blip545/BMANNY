@@ -25,6 +25,8 @@ class OrderManagerController extends Controller
      */
     public function dashboard(): Response
     {
+        ProductionPlanningService::syncLeadTimePriorities();
+
         $statusCounts = Order::select('status', DB::raw('count(*) as total'))
             ->groupBy('status')
             ->pluck('total', 'status');
@@ -93,6 +95,8 @@ class OrderManagerController extends Controller
      */
     public function index(): Response
     {
+        ProductionPlanningService::syncLeadTimePriorities();
+
         $orders = Order::with([
             'client.user',
             'quotation.inquiry.customizations',
@@ -127,6 +131,8 @@ class OrderManagerController extends Controller
      */
     public function schedules(): Response
     {
+        ProductionPlanningService::syncLeadTimePriorities();
+
         $schedules = ProductionSchedule::with(['order.client', 'order.deliveryBatches', 'scheduler'])
             ->orderByRaw("CASE WHEN production_status IN ('completed','cancelled') THEN 1 ELSE 0 END")
             ->orderByRaw("CASE WHEN priority = 'rush' THEN 1 WHEN priority = 'high' THEN 2 ELSE 3 END")
@@ -183,6 +189,9 @@ class OrderManagerController extends Controller
             'production_notes'      => 'nullable|string|max:1000',
         ]);
 
+        $leadPriority = ProductionPlanningService::computeLeadTimePriority(Carbon::parse($validated['target_end_date']));
+        $effectivePriority = ProductionPlanningService::escalatePriority($validated['priority'], $leadPriority['priority']);
+
         $count = ProductionSchedule::where('order_id', $order->order_id)->count() + 1;
         $batchCode = sprintf('PRD-%04d-B%d', $order->order_id, $count);
 
@@ -193,7 +202,7 @@ class OrderManagerController extends Controller
             'target_end_date'       => $validated['target_end_date'],
             'planned_quantity'      => $validated['planned_quantity'],
             'daily_capacity_units'  => $validated['daily_capacity_units'] ?? ProductionPlanningService::DEFAULT_DAILY_CAPACITY,
-            'priority'              => $validated['priority'],
+            'priority'              => $effectivePriority,
             'production_status'     => $order->status === 'in_production' ? 'in_progress' : 'scheduled',
             'actual_start_date'     => $order->status === 'in_production' ? now()->toDateString() : null,
             'production_notes'      => $validated['production_notes'] ?? null,
@@ -202,7 +211,7 @@ class OrderManagerController extends Controller
 
         $estimatedDelivery = Carbon::parse($validated['target_end_date'])->addDays(2)->format('Y-m-d');
         $order->update([
-            'priority'                  => $validated['priority'],
+            'priority'                  => $effectivePriority,
             'estimated_completion_date' => $validated['target_end_date'],
             'estimated_delivery_date'   => $estimatedDelivery,
         ]);

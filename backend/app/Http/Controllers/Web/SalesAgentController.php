@@ -115,10 +115,12 @@ class SalesAgentController extends Controller
             return back()->withErrors(['status' => 'Converted leads that already have an order cannot be modified here.']);
         }
 
-        $targetStatus = $validated['status'];
-        if (in_array($targetStatus, ['lost', 'cancelled'], true) && empty(trim((string) ($validated['reason'] ?? '')))) {
-            return back()->withErrors(['reason' => 'Please select a reason when cancelling or marking a lead as lost.']);
+        if ($inquiry->cancelled_at || $inquiry->status === 'cancelled') {
+            return back()->withErrors(['status' => 'Cancelled inquiries are locked and cannot be modified.']);
         }
+
+        $targetStatus = $validated['status'];
+        $reasonText = trim((string) ($validated['reason'] ?? ''));
 
         $prevStatus = $inquiry->cancelled_at ? 'cancelled' : $inquiry->status;
         $actorId = $request->user('web')->user_id;
@@ -130,12 +132,16 @@ class SalesAgentController extends Controller
 
         if ($targetStatus === 'cancelled') {
             $updates['cancelled_at'] = now();
-            $updates['cancellation_reason'] = $validated['reason'] . ($validated['remarks'] ? " — {$validated['remarks']}" : '');
+            $updates['cancellation_reason'] = $reasonText !== ''
+                ? $reasonText . ($validated['remarks'] ? " — {$validated['remarks']}" : '')
+                : $validated['remarks'];
             $updates['cancelled_by'] = $actorId;
         } elseif ($targetStatus === 'lost') {
             $updates['lost_at'] = now();
-            $updates['lost_reason'] = $validated['reason'];
-            $updates['cancellation_reason'] = $validated['reason'] . ($validated['remarks'] ? " — {$validated['remarks']}" : '');
+            $updates['lost_reason'] = $reasonText !== '' ? $reasonText : mb_substr($validated['remarks'], 0, 100);
+            $updates['cancellation_reason'] = $reasonText !== ''
+                ? $reasonText . ($validated['remarks'] ? " — {$validated['remarks']}" : '')
+                : $validated['remarks'];
             $updates['cancelled_by'] = $actorId;
         } else {
             // Re-opening a lead clears cancellation/lost timestamps
@@ -144,7 +150,7 @@ class SalesAgentController extends Controller
         }
 
         $inquiry->update($updates);
-        $inquiry->recordStatusChange($prevStatus, $targetStatus, $validated['reason'] ?? null, $validated['remarks'], $actorId);
+        $inquiry->recordStatusChange($prevStatus, $targetStatus, $reasonText !== '' ? $reasonText : null, $validated['remarks'], $actorId);
 
         if (in_array($targetStatus, ['cancelled', 'lost'], true)) {
             if ($inquiry->quotation && $inquiry->quotation->status === 'sent') {
@@ -160,7 +166,7 @@ class SalesAgentController extends Controller
                 $inquiry->client->user->user_id,
                 'inquiry',
                 "Inquiry #{$inquiry->inquiry_id} Cancelled",
-                "Your inquiry was cancelled by Sales. Reason: {$validated['reason']}.",
+                "Your inquiry was cancelled by Sales. Remarks: {$validated['remarks']}",
                 ['inquiry_id' => $inquiry->inquiry_id]
             );
         } elseif ($targetStatus === 'in_review' && $inquiry->client?->user) {

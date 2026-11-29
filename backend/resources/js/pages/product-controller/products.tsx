@@ -57,6 +57,7 @@ interface RawMaterialOption {
     product_id: number;
     sku: string;
     name: string;
+    category?: string;
     rate: number;
     unit_of_measure: string;
     stock_quantity: number;
@@ -204,18 +205,41 @@ function RawMaterialCombobox({
 }) {
     const [open, setOpen] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
+    const [categoryFilter, setCategoryFilter] = useState('all');
+    const [varietyFilter, setVarietyFilter] = useState<'all' | 'weight' | 'volume' | 'count'>('all');
 
     const selectedOption = options.find((opt) => opt.product_id === value);
 
+    const availableCategories = useMemo(() => {
+        const set = new Set<string>();
+        options.forEach((opt) => {
+            if (opt.category) set.add(opt.category);
+        });
+        return Array.from(set).sort((a, b) => a.localeCompare(b));
+    }, [options]);
+
     const filtered = useMemo(() => {
-        if (!searchQuery.trim()) return options;
-        const q = searchQuery.toLowerCase();
-        return options.filter(
-            (opt) =>
+        const q = searchQuery.trim().toLowerCase();
+        return options.filter((opt) => {
+            if (categoryFilter !== 'all' && (opt.category ?? 'Uncategorized') !== categoryFilter) {
+                return false;
+            }
+            if (varietyFilter !== 'all') {
+                const u = (opt.unit_of_measure || '').toLowerCase();
+                const isWeight = u === 'kg' || u === 'g';
+                const isVolume = u === 'l' || u === 'ml';
+                if (varietyFilter === 'weight' && !isWeight) return false;
+                if (varietyFilter === 'volume' && !isVolume) return false;
+                if (varietyFilter === 'count' && (isWeight || isVolume)) return false;
+            }
+            if (!q) return true;
+            return (
                 opt.name.toLowerCase().includes(q) ||
-                (opt.sku && opt.sku.toLowerCase().includes(q))
-        );
-    }, [options, searchQuery]);
+                (opt.sku && opt.sku.toLowerCase().includes(q)) ||
+                (opt.category && opt.category.toLowerCase().includes(q))
+            );
+        });
+    }, [options, searchQuery, categoryFilter, varietyFilter]);
 
     return (
         <Popover open={open} onOpenChange={setOpen}>
@@ -237,7 +261,7 @@ function RawMaterialCombobox({
             <PopoverContent
                 align="start"
                 sideOffset={4}
-                className="z-[80] w-[340px] sm:w-[440px] rounded-xl border border-border/80 bg-card p-2 shadow-2xl"
+                className="z-[80] w-[360px] sm:w-[460px] rounded-xl border border-border/80 bg-card p-2.5 shadow-2xl"
             >
                 <div className="relative mb-2">
                     <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
@@ -246,9 +270,58 @@ function RawMaterialCombobox({
                         autoFocus
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search raw material or SKU..."
+                        placeholder="Search raw material, SKU, or category..."
                         className="h-8 w-full rounded-md border border-input/80 bg-muted/20 pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                     />
+                </div>
+
+                {/* Category & Variety Filters */}
+                <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                    <select
+                        value={categoryFilter}
+                        onChange={(e) => setCategoryFilter(e.target.value)}
+                        aria-label="Filter by category"
+                        className="h-7 flex-1 min-w-[140px] rounded-md border border-input/80 bg-background px-2 text-[11px] font-semibold text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                    >
+                        <option value="all">All Categories</option>
+                        {availableCategories.map((cat) => (
+                            <option key={cat} value={cat}>
+                                {cat}
+                            </option>
+                        ))}
+                    </select>
+
+                    <select
+                        value={varietyFilter}
+                        onChange={(e) => setVarietyFilter(e.target.value as typeof varietyFilter)}
+                        aria-label="Filter by variety"
+                        className="h-7 rounded-md border border-input/80 bg-background px-2 text-[11px] font-semibold text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                    >
+                        <option value="all">All Varieties</option>
+                        <option value="weight">Powder / Solid (kg, g)</option>
+                        <option value="volume">Liquid / Oil (L, mL)</option>
+                        <option value="count">Countable (pcs)</option>
+                    </select>
+
+                    {(categoryFilter !== 'all' || varietyFilter !== 'all' || searchQuery) && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setCategoryFilter('all');
+                                setVarietyFilter('all');
+                                setSearchQuery('');
+                            }}
+                            className="h-7 rounded-md px-2 text-[11px] font-semibold text-primary hover:bg-primary/10"
+                        >
+                            Reset
+                        </button>
+                    )}
+                </div>
+
+                <div className="mb-1 flex items-center justify-between px-1 text-[10px] text-muted-foreground">
+                    <span>
+                        Showing {filtered.length} of {options.length} materials
+                    </span>
                 </div>
 
                 <div className="max-h-56 overflow-y-auto space-y-0.5 pr-1">
@@ -274,7 +347,10 @@ function RawMaterialCombobox({
                                 >
                                     <div className="min-w-0 pr-2">
                                         <p className="truncate text-xs">{mat.name}</p>
-                                        <p className="font-mono text-[10px] text-muted-foreground">{mat.sku}</p>
+                                        <p className="truncate font-mono text-[10px] text-muted-foreground">
+                                            {mat.sku}
+                                            {mat.category ? ` · ${mat.category}` : ''}
+                                        </p>
                                     </div>
                                     <div className="shrink-0 text-right">
                                         <p className="font-mono text-xs font-semibold text-foreground">

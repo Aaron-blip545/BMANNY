@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, Alert, TextInput, ActivityIndicator } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTheme } from '../contexts/ThemeContext';
-import { reorderFromOrder } from '../services/api';
+import { reorderFromOrder, submitOrderDesignUpdate } from '../services/api';
 
 interface Order {
   order_id?: number;
@@ -113,6 +115,11 @@ export default function OrderDetailScreen() {
   const insets = useSafeAreaInsets();
   const { orderData } = useLocalSearchParams<{ orderData: string }>();
   const [reordering, setReordering] = useState(false);
+  const [brandNameInput, setBrandNameInput] = useState('');
+  const [designNotesInput, setDesignNotesInput] = useState('');
+  const [pickedLogoUri, setPickedLogoUri] = useState<string | null>(null);
+  const [uploadedLogoUrl, setUploadedLogoUrl] = useState<string | null>(null);
+  const [submittingDesign, setSubmittingDesign] = useState(false);
 
   let order: Order = {};
   try {
@@ -164,7 +171,53 @@ export default function OrderDetailScreen() {
       : null);
   const packagingDisplay = order.packaging || firstCust?.packaging_type || null;
   const labelDisplay = order.labelDesign || firstCust?.packaging_finish || null;
-  const artworkUri = order.imageData || firstCust?.design_file_path || null;
+  const artworkUri = uploadedLogoUrl || order.imageData || firstCust?.design_file_path || null;
+  const canUpdateDesign =
+    Boolean(order.order_id) &&
+    !['completed', 'cancelled', 'delivered'].includes(String(order.status || '').toLowerCase());
+
+  const handlePickLogo = async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (perm.status !== 'granted') {
+      Alert.alert('Photo access needed', 'Please allow photo library access to upload your logo or label artwork.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: false,
+      quality: 0.9,
+    });
+    if (!result.canceled && result.assets[0]?.uri) {
+      setPickedLogoUri(result.assets[0].uri);
+    }
+  };
+
+  const handleSendDesignUpdate = async () => {
+    if (!order.order_id) return;
+    if (!brandNameInput.trim() && !designNotesInput.trim() && !pickedLogoUri) {
+      Alert.alert('Missing details', 'Enter a brand name, write your logo/design request, or attach an artwork image.');
+      return;
+    }
+    setSubmittingDesign(true);
+    try {
+      const res = await submitOrderDesignUpdate(order.order_id, {
+        brandName: brandNameInput,
+        designNotes: designNotesInput,
+        imageUri: pickedLogoUri,
+      });
+      if (res?.design_url) setUploadedLogoUrl(res.design_url);
+      setPickedLogoUri(null);
+      setDesignNotesInput('');
+      Alert.alert(
+        'Design Request Sent!',
+        res?.message || 'Your brand name, logo, and design request have been sent to Sales and Production.'
+      );
+    } catch (err: any) {
+      Alert.alert('Update Failed', err?.message || 'Could not submit your design update.');
+    } finally {
+      setSubmittingDesign(false);
+    }
+  };
   const proofUri = order.proofImage || order.payment_proof_url || null;
   const methodDisplay = formatPaymentMethod(order.paymentMethod || order.payment_method);
   const totalDisplay = peso(order.total_amount);
@@ -344,6 +397,83 @@ export default function OrderDetailScreen() {
           <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <Text style={[styles.sectionTitle, { color: colors.text }]}>Brand Artwork</Text>
             <Image source={{ uri: artworkUri }} style={styles.productImage} resizeMode="contain" />
+          </View>
+        ) : null}
+
+        {canUpdateDesign ? (
+          <View style={[styles.section, { backgroundColor: colors.card, borderColor: '#2196F3' }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+              <Ionicons name="color-palette-outline" size={18} color="#2196F3" />
+              <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>
+                Brand Name, Logo &amp; Design Request
+              </Text>
+            </View>
+            <Text style={[styles.designSub, { color: colors.textSecondary }]}>
+              Already paid? Submit or update your brand name, upload your logo/artwork, or request label customization before production finishes.
+            </Text>
+
+            <Text style={[styles.designLabel, { color: colors.text }]}>Brand Name (Optional)</Text>
+            <TextInput
+              style={[styles.designInput, { backgroundColor: colors.background, borderColor: colors.border, color: colors.text }]}
+              placeholder={order.brandName ? `Current: ${order.brandName}` : 'e.g. VitaGlow Wellness'}
+              placeholderTextColor={colors.textSecondary}
+              value={brandNameInput}
+              onChangeText={setBrandNameInput}
+              editable={!submittingDesign}
+            />
+
+            <Text style={[styles.designLabel, { color: colors.text }]}>Logo / Label Design Request Notes</Text>
+            <TextInput
+              style={[
+                styles.designInput,
+                { minHeight: 80, textAlignVertical: 'top', backgroundColor: colors.background, borderColor: colors.border, color: colors.text },
+              ]}
+              placeholder="e.g. Please use emerald green & gold colors, matte finish, or help design our logo…"
+              placeholderTextColor={colors.textSecondary}
+              value={designNotesInput}
+              onChangeText={setDesignNotesInput}
+              multiline
+              editable={!submittingDesign}
+            />
+
+            <TouchableOpacity
+              style={[styles.uploadBox, { borderColor: colors.border, backgroundColor: colors.background }]}
+              onPress={handlePickLogo}
+              disabled={submittingDesign}
+              activeOpacity={0.8}
+            >
+              {pickedLogoUri ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, width: '100%' }}>
+                  <Image source={{ uri: pickedLogoUri }} style={{ width: 54, height: 54, borderRadius: 8 }} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>New logo / artwork selected</Text>
+                    <Text style={{ fontSize: 11.5, color: colors.textSecondary, marginTop: 2 }}>Tap to change image</Text>
+                  </View>
+                  <TouchableOpacity onPress={() => setPickedLogoUri(null)}>
+                    <Ionicons name="trash-outline" size={20} color="#E53935" />
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <>
+                  <Ionicons name="cloud-upload-outline" size={22} color="#2196F3" />
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: '#2196F3', marginTop: 4 }}>
+                    Upload Logo / Label Artwork (Optional)
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.designSubmitBtn, submittingDesign && { opacity: 0.6 }]}
+              onPress={handleSendDesignUpdate}
+              disabled={submittingDesign}
+            >
+              {submittingDesign ? (
+                <ActivityIndicator color="#ffffff" size="small" />
+              ) : (
+                <Text style={styles.designSubmitBtnText}>Send Design / Logo Update</Text>
+              )}
+            </TouchableOpacity>
           </View>
         ) : null}
 
@@ -547,5 +677,43 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 15,
     fontWeight: '700',
+  },
+  designSub: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    marginBottom: 12,
+  },
+  designLabel: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  designInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13.5,
+    marginBottom: 12,
+  },
+  uploadBox: {
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderRadius: 12,
+    padding: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  designSubmitBtn: {
+    backgroundColor: '#2196F3',
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
+  designSubmitBtnText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '800',
   },
 });

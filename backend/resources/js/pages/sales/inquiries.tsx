@@ -35,11 +35,13 @@ const breadcrumbs: BreadcrumbItem[] = [{ title: 'Inquiries', href: '/inquiries' 
 const LEAD_STATUSES = ['new', 'in_review', 'for_quotation', 'follow_up', 'quotation_sent', 'converted', 'lost', 'cancelled'] as const;
 const LOST_LEAD_REASONS = [
     'Pricing too high',
-    'Turnaround / Lead time',
     'MOQ too high',
-    'Unavailable ingredients',
-    'Client unresponsive',
+    'Lead time too long',
+    'Found another supplier',
     'Budget constraints',
+    'Client unresponsive',
+    'Unavailable ingredients',
+    'Changed business plans',
     'Other',
 ] as const;
 
@@ -1103,18 +1105,20 @@ export default function InquiriesPage({ inquiries }: Props) {
                                                         <div>
                                                             <p className="text-base font-semibold text-foreground">{formatFollowUpDateTime(followUp.follow_up_date)}</p>
                                                             <p className="mt-0.5 max-w-44 text-sm text-muted-foreground line-clamp-2">{followUp.note}</p>
-                                                            <Button
-                                                                variant="secondary"
-                                                                size="sm"
-                                                                className="mt-2 h-8 rounded-md bg-muted/60 px-3 text-xs font-semibold hover:bg-muted"
-                                                                onClick={() => {
-                                                                    setCompletingFollowUp(followUp);
-                                                                    setCompletionNote('');
-                                                                }}
-                                                            >
-                                                                <CheckCircle2 className="mr-1.5 h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                                                                <span className="whitespace-nowrap">Mark done</span>
-                                                            </Button>
+                                                            {!isCancelled && (
+                                                                <Button
+                                                                    variant="secondary"
+                                                                    size="sm"
+                                                                    className="mt-2 h-8 rounded-md bg-muted/60 px-3 text-xs font-semibold hover:bg-muted"
+                                                                    onClick={() => {
+                                                                        setCompletingFollowUp(followUp);
+                                                                        setCompletionNote('');
+                                                                    }}
+                                                                >
+                                                                    <CheckCircle2 className="mr-1.5 h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                                                                    <span className="whitespace-nowrap">Mark done</span>
+                                                                </Button>
+                                                            )}
                                                         </div>
                                                     ) : (
                                                         <span className="text-base font-medium text-foreground">Not Scheduled</span>
@@ -1222,19 +1226,37 @@ export default function InquiriesPage({ inquiries }: Props) {
                                                             </Button>
                                                         )}
 
-                                                        <Button
-                                                            variant="secondary"
-                                                            size="sm"
-                                                            className="h-9 justify-start rounded-md bg-muted/60 px-3 text-xs font-semibold hover:bg-muted"
-                                                            asChild
-                                                        >
-                                                            <Link href={route('chat.show', inquiry.inquiry_id)}>
-                                                                <MessageSquare className="mr-1.5 h-4 w-4 text-muted-foreground shrink-0" />
+                                                        {isCancelled ? (
+                                                            <Button
+                                                                variant="secondary"
+                                                                size="sm"
+                                                                disabled
+                                                                title="Actions are disabled for cancelled inquiries"
+                                                                className="h-9 justify-start rounded-md bg-muted/30 px-3 text-xs font-semibold text-muted-foreground/60 cursor-not-allowed"
+                                                            >
+                                                                <MessageSquare className="mr-1.5 h-4 w-4 text-muted-foreground/40 shrink-0" />
                                                                 <span className="whitespace-nowrap">Chat</span>
-                                                            </Link>
-                                                        </Button>
+                                                            </Button>
+                                                        ) : (
+                                                            <Button
+                                                                variant="secondary"
+                                                                size="sm"
+                                                                className="h-9 justify-start rounded-md bg-muted/60 px-3 text-xs font-semibold hover:bg-muted"
+                                                                asChild
+                                                            >
+                                                                <Link href={route('chat.show', inquiry.inquiry_id)}>
+                                                                    <MessageSquare className="mr-1.5 h-4 w-4 text-muted-foreground shrink-0" />
+                                                                    <span className="whitespace-nowrap">Chat</span>
+                                                                </Link>
+                                                            </Button>
+                                                        )}
 
-                                                        {inquiry.status !== 'converted' && (
+                                                        {isCancelled ? (
+                                                            <div className="col-span-2 flex h-8 items-center justify-center gap-1.5 rounded-md border border-rose-500/25 bg-rose-500/5 px-3 text-[11px] font-semibold text-rose-600/80 dark:text-rose-400/80">
+                                                                <XCircle className="h-3.5 w-3.5 shrink-0" />
+                                                                <span>Inquiry cancelled — all actions disabled</span>
+                                                            </div>
+                                                        ) : inquiry.status !== 'converted' ? (
                                                             <Button
                                                                 variant="secondary"
                                                                 size="sm"
@@ -1244,7 +1266,7 @@ export default function InquiriesPage({ inquiries }: Props) {
                                                                 <XCircle className="mr-1.5 h-3.5 w-3.5 shrink-0" />
                                                                 <span className="whitespace-nowrap">Cancel / Mark Lost / Remarks</span>
                                                             </Button>
-                                                        )}
+                                                        ) : null}
                                                     </div>
                                                 </td>
                                         </tr>

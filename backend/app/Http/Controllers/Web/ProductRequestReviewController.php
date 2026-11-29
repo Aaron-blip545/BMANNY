@@ -79,6 +79,9 @@ class ProductRequestReviewController extends Controller
     public function submit(Request $request, int $inquiryId): RedirectResponse
     {
         $inquiry = Inquiry::with('client.user')->findOrFail($inquiryId);
+        if ($inquiry->cancelled_at || $inquiry->status === 'cancelled') {
+            return back()->withErrors(['status' => 'Cancelled inquiries cannot be sent for review.']);
+        }
         $data = $request->validate([
             'product_type_id' => 'nullable|exists:product_types,product_type_id',
             'requested_variant_id' => 'nullable|exists:product_variants,variant_id',
@@ -107,7 +110,7 @@ class ProductRequestReviewController extends Controller
                 $prevStatus,
                 'in_review',
                 'Sent to Product Control',
-                $data['request_notes'] ?: 'Forwarded to Product Control for formulation & availability review.',
+                ($data['request_notes'] ?? '') ?: 'Forwarded to Product Control for formulation & availability review.',
                 $request->user('web')->user_id
             );
         }

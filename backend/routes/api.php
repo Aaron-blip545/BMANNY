@@ -88,6 +88,7 @@ Route::middleware(['auth:sanctum', 'active.api'])->group(function () {
 
         Route::post('/orders/{order_id}/upload-receipt', [FileUploadController::class, 'uploadReceipt'])->middleware('throttle:upload');
         Route::post('/orders/{order_id}/balance-payment', [OrderController::class, 'submitBalancePayment'])->middleware('throttle:write');
+        Route::post('/orders/{order_id}/design-update', [OrderController::class, 'submitDesignUpdate'])->middleware('throttle:upload');
         Route::get('/orders/my-orders', [OrderController::class, 'myOrders']);
 
         // Quick-reorder & per-client stored packaging MOQ balances
