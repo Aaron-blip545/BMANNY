@@ -349,43 +349,77 @@ function OrderRow({ order, updatingId, onUpdateStatus, onUpdatePriority, onReque
 
             {/* Update Status */}
             <td className="w-[230px] border-y border-border/70 p-5 align-middle" onClick={(e) => e.stopPropagation()}>
-                <div className="flex items-center gap-2">
-                    <div className="relative">
-                        <select
-                            value={selectedStatus}
-                            disabled={isUpdating || isFinal}
-                            onChange={(e) => setSelectedStatus(e.target.value as OrderStatus)}
-                            className="h-8 appearance-none rounded-lg border border-input/80 bg-muted/20 px-3 pr-7 text-xs font-semibold text-foreground focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50 capitalize"
-                        >
-                            {options.map((s) => (
-                                <option key={s} value={s} className="capitalize">
-                                    {s.replace(/_/g, ' ')}
-                                </option>
-                            ))}
-                        </select>
-                        <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                    </div>
-                    <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={isUpdating || isFinal || selectedStatus === order.status}
-                        onClick={() => onUpdateStatus(order.order_id, selectedStatus)}
-                        className="h-8 rounded-lg border-border/80 bg-card px-3 text-xs font-semibold text-foreground shadow-sm hover:bg-muted disabled:opacity-50"
-                    >
-                        {isUpdating ? 'Updating…' : 'Update'}
-                    </Button>
-                </div>
-                {!isFinal && (
-                    <Button
-                        size="sm"
-                        variant="ghost"
-                        className="mt-1.5 h-6 px-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/30"
-                        disabled={isUpdating}
-                        onClick={() => onRequestCancel(order)}
-                    >
-                        Cancel Order
-                    </Button>
-                )}
+                {(() => {
+                    const balancePending =
+                        Number(order.balance_payment_amount ?? 0) > 0 && !order.balance_payment_verified_at;
+
+                    if (isFinal) {
+                        return (
+                            <span className="text-xs font-medium text-muted-foreground capitalize">
+                                {order.status === 'completed' ? 'Fulfilled & closed' : 'Order cancelled'}
+                            </span>
+                        );
+                    }
+
+                    return (
+                        <div className="flex flex-col items-start gap-1.5">
+                            {order.status === 'approved' && (
+                                <Button
+                                    size="sm"
+                                    disabled={isUpdating}
+                                    onClick={() => onUpdateStatus(order.order_id, 'in_production')}
+                                    className="h-8 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
+                                >
+                                    {isUpdating ? 'Updating…' : 'Start Production'}
+                                </Button>
+                            )}
+
+                            {order.status === 'in_production' && (
+                                <Button
+                                    size="sm"
+                                    disabled={isUpdating}
+                                    onClick={() => onUpdateStatus(order.order_id, 'ready_for_pickup')}
+                                    className="h-8 rounded-lg bg-amber-600 px-3 text-xs font-bold text-white shadow-xs hover:bg-amber-700 disabled:opacity-50"
+                                >
+                                    {isUpdating ? 'Updating…' : 'Mark Ready for Pickup'}
+                                </Button>
+                            )}
+
+                            {order.status === 'ready_for_pickup' && (
+                                <>
+                                    <Button
+                                        size="sm"
+                                        disabled={isUpdating || balancePending}
+                                        title={
+                                            balancePending
+                                                ? 'Remaining balance must be verified by Sales before completing'
+                                                : 'Mark order as completed'
+                                        }
+                                        onClick={() => onUpdateStatus(order.order_id, 'completed')}
+                                        className="h-8 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-400 disabled:opacity-60"
+                                    >
+                                        {isUpdating ? 'Updating…' : 'Mark Completed'}
+                                    </Button>
+                                    {balancePending && (
+                                        <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                                            Awaiting balance verification
+                                        </span>
+                                    )}
+                                </>
+                            )}
+
+                            <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-6 px-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                                disabled={isUpdating}
+                                onClick={() => onRequestCancel(order)}
+                            >
+                                Cancel Order
+                            </Button>
+                        </div>
+                    );
+                })()}
             </td>
 
             {/* Delivery Tracking */}
