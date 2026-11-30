@@ -43,6 +43,8 @@ interface Props {
         inquiry_id: number;
         product_name: string;
         business_name: string;
+        request_count?: number;
+        is_high_demand?: boolean;
         status: string;
         created_at: string | null;
     }>;
@@ -270,8 +272,16 @@ export default function SalesDashboard({
                                                 {req.business_name} · Inquiry #{req.inquiry_id}
                                             </p>
                                         </div>
-                                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-500/20 dark:text-amber-300">
-                                            Opportunity
+                                        <span
+                                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                                req.is_high_demand
+                                                    ? 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-300'
+                                                    : 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300'
+                                            }`}
+                                        >
+                                            {req.is_high_demand
+                                                ? `High Demand · ${req.request_count ?? 1} requests`
+                                                : `Opportunity · ${req.request_count ?? 1} ${(req.request_count ?? 1) === 1 ? 'request' : 'requests'}`}
                                         </span>
                                     </Link>
                                 ))

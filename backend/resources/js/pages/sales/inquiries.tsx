@@ -981,13 +981,19 @@ export default function InquiriesPage({ inquiries }: Props) {
                             <tbody>
                                 {filteredInquiries.map((inquiry) => {
                                     const followUp = openFollowUp(inquiry);
+                                    const isNewProductSuggestion = inquiry.customizations.some((c) =>
+                                        (c.customization_type ?? '').toLowerCase().startsWith('new product request'),
+                                    );
                                     const isReviewedByProductController = Boolean(
                                         inquiry.product_request_review &&
                                         (inquiry.product_request_review.status === 'available' || inquiry.product_request_review.status === 'alternative')
                                     );
-                                    const quoteAllowed = !inquiry.quotation && ['new', 'in_review', 'for_quotation', 'follow_up'].includes(inquiry.status) && isReviewedByProductController;
                                     const isCancelled = Boolean(inquiry.cancelled_at) || inquiry.status === 'cancelled';
-                                    const inactive = inquiry.status === 'converted' || isCancelled;
+                                    const isLost = inquiry.status === 'lost';
+                                    const isConverted = inquiry.status === 'converted';
+                                    const isClosed = isCancelled || isLost;
+                                    const inactive = isConverted || isClosed;
+                                    const quoteAllowed = !inactive && !isNewProductSuggestion && !inquiry.quotation && ['new', 'in_review', 'for_quotation', 'follow_up'].includes(inquiry.status) && isReviewedByProductController;
 
                                     return (
                                         <tr
@@ -1089,6 +1095,13 @@ export default function InquiriesPage({ inquiries }: Props) {
                                                 {/* Status */}
                                                 <td className="border-y border-border/70 p-5 align-middle">
                                                     {(() => {
+                                                        if (isNewProductSuggestion && !isCancelled && inquiry.status !== 'lost') {
+                                                            return (
+                                                                <span className="inline-flex items-center rounded-full bg-amber-100 px-4 py-1.5 text-sm font-bold text-amber-900 dark:bg-amber-500/20 dark:text-amber-300 sm:text-base">
+                                                                    Business Opportunity
+                                                                </span>
+                                                            );
+                                                        }
                                                         const effectiveStatus = isCancelled ? 'cancelled' : inquiry.status;
                                                         const config = getStatusConfig(effectiveStatus);
                                                         return (
@@ -1108,7 +1121,7 @@ export default function InquiriesPage({ inquiries }: Props) {
                                                         <div>
                                                             <p className="text-base font-semibold text-foreground">{formatFollowUpDateTime(followUp.follow_up_date)}</p>
                                                             <p className="mt-0.5 max-w-44 text-sm text-muted-foreground line-clamp-2">{followUp.note}</p>
-                                                            {!isCancelled && (
+                                                            {!inactive && (
                                                                 <Button
                                                                     variant="secondary"
                                                                     size="sm"
@@ -1217,24 +1230,28 @@ export default function InquiriesPage({ inquiries }: Props) {
                                                                 className="h-9 justify-start rounded-md bg-muted/30 px-3 text-xs font-semibold text-muted-foreground/60 cursor-not-allowed"
                                                                 disabled
                                                                 title={
-                                                                    inquiry.quotation
-                                                                        ? 'Quotation already created'
-                                                                        : !isReviewedByProductController
-                                                                            ? 'Requires Product Controller review before quoting'
-                                                                            : 'Quotation not available'
+                                                                    isNewProductSuggestion
+                                                                        ? 'Logged as a Business Opportunity for catalog consideration (not for quotation)'
+                                                                        : inquiry.quotation
+                                                                            ? 'Quotation already created'
+                                                                            : !isReviewedByProductController
+                                                                                ? 'Requires Product Controller review before quoting'
+                                                                                : 'Quotation not available'
                                                                 }
                                                             >
                                                                 <FilePenLine className="mr-1.5 h-4 w-4 text-muted-foreground/40 shrink-0" />
-                                                                <span className="whitespace-nowrap">Quote</span>
+                                                                <span className="whitespace-nowrap">
+                                                                    {isNewProductSuggestion ? 'Opportunity' : 'Quote'}
+                                                                </span>
                                                             </Button>
                                                         )}
 
-                                                        {isCancelled ? (
+                                                        {inactive ? (
                                                             <Button
                                                                 variant="secondary"
                                                                 size="sm"
                                                                 disabled
-                                                                title="Actions are disabled for cancelled inquiries"
+                                                                title="Actions are disabled for closed or completed inquiries"
                                                                 className="h-9 justify-start rounded-md bg-muted/30 px-3 text-xs font-semibold text-muted-foreground/60 cursor-not-allowed"
                                                             >
                                                                 <MessageSquare className="mr-1.5 h-4 w-4 text-muted-foreground/40 shrink-0" />
@@ -1254,12 +1271,21 @@ export default function InquiriesPage({ inquiries }: Props) {
                                                             </Button>
                                                         )}
 
-                                                        {isCancelled ? (
+                                                        {isClosed ? (
                                                             <div className="col-span-2 flex h-8 items-center justify-center gap-1.5 rounded-md border border-rose-500/25 bg-rose-500/5 px-3 text-[11px] font-semibold text-rose-600/80 dark:text-rose-400/80">
                                                                 <XCircle className="h-3.5 w-3.5 shrink-0" />
-                                                                <span>Inquiry cancelled — all actions disabled</span>
+                                                                <span>
+                                                                    {isCancelled
+                                                                        ? 'Inquiry cancelled — all actions disabled'
+                                                                        : 'Marked as lost lead — all actions disabled'}
+                                                                </span>
                                                             </div>
-                                                        ) : inquiry.status !== 'converted' ? (
+                                                        ) : isConverted ? (
+                                                            <div className="col-span-2 flex h-8 items-center justify-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/5 px-3 text-[11px] font-semibold text-emerald-700/90 dark:text-emerald-400/90">
+                                                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                                                                <span>Converted to order — all actions disabled</span>
+                                                            </div>
+                                                        ) : (
                                                             <Button
                                                                 variant="secondary"
                                                                 size="sm"
@@ -1269,7 +1295,7 @@ export default function InquiriesPage({ inquiries }: Props) {
                                                                 <XCircle className="mr-1.5 h-3.5 w-3.5 shrink-0" />
                                                                 <span className="whitespace-nowrap">Cancel / Mark Lost / Remarks</span>
                                                             </Button>
-                                                        ) : null}
+                                                        )}
                                                     </div>
                                                 </td>
                                         </tr>

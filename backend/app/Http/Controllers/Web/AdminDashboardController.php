@@ -268,7 +268,7 @@ class AdminDashboardController extends Controller
     {
         return match ($role) {
             'admin'              => ['inquiries', 'quotations', 'orders', 'reorders', 'lost_leads', 'product_requests', 'inventory', 'production'],
-            'sales_agent'        => ['inquiries', 'quotations', 'orders', 'reorders', 'lost_leads'],
+            'sales_agent'        => ['inquiries', 'quotations', 'orders', 'reorders', 'lost_leads', 'product_requests'],
             'order_manager'      => ['orders', 'production', 'reorders', 'inventory'],
             'product_controller' => ['product_requests', 'inventory'],
             default              => [],

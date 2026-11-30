@@ -48,23 +48,34 @@ class SalesDashboardController extends Controller
         $lostLeadsData = $analytics->lostLeadsAnalytics();
         $productDemand = $analytics->productDemandAnalytics();
 
-        // Unoffered / New Product Requests submitted via mobile "Request a Product"
-        $newProductRequests = InquiryCustomization::with('inquiry.client')
+        // Unoffered / New Product Requests grouped by proposed product name (for demand tracking)
+        $allNewRequests = InquiryCustomization::with('inquiry.client')
             ->where('customization_type', 'like', 'New Product Request%')
             ->orderByDesc('created_at')
-            ->limit(6)
-            ->get()
-            ->map(function ($c) {
+            ->get();
+
+        $newProductRequests = $allNewRequests
+            ->groupBy(function ($c) {
                 $label = trim(preg_replace('/^New Product Request\s*[—-]\s*/u', '', (string) $c->customization_type));
+                return mb_strtolower($label !== '' ? $label : 'custom product request');
+            })
+            ->map(function ($group) {
+                $latest = $group->first();
+                $label = trim(preg_replace('/^New Product Request\s*[—-]\s*/u', '', (string) $latest->customization_type));
+                $count = $group->count();
 
                 return [
-                    'inquiry_id'    => $c->inquiry_id,
-                    'product_name'  => $label !== '' ? $label : 'Custom Product Request',
-                    'business_name' => $c->inquiry?->client?->business_name ?? 'Customer Lead',
-                    'status'        => $c->inquiry?->cancelled_at ? 'cancelled' : ($c->inquiry?->status ?? 'new'),
-                    'created_at'    => $c->created_at?->toIso8601String(),
+                    'inquiry_id'     => $latest->inquiry_id,
+                    'product_name'   => $label !== '' ? $label : 'Custom Product Request',
+                    'business_name'  => $latest->inquiry?->client?->business_name ?? 'Customer Lead',
+                    'request_count'  => $count,
+                    'is_high_demand' => $count >= 3,
+                    'status'         => $latest->inquiry?->cancelled_at ? 'cancelled' : ($latest->inquiry?->status ?? 'new'),
+                    'created_at'     => $latest->created_at?->toIso8601String(),
                 ];
             })
+            ->sortByDesc('request_count')
+            ->take(6)
             ->values();
 
         return Inertia::render('sales/dashboard', [

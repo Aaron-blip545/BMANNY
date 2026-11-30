@@ -129,6 +129,9 @@ interface Inquiry {
   payment_submitted_at: string | null;
   cancelled_at: string | null;
   cancellation_reason?: string | null;
+  lost_reason?: string | null;
+  sales_remarks?: string | null;
+  updated_at?: string | null;
   manufacturing_review?: {
     status: 'pending' | 'available' | 'alternative' | 'unavailable';
     response_notes: string | null;
@@ -345,6 +348,7 @@ export default function OrdersScreen() {
 
   const inquiryStatusLabel = (inq: Inquiry) => {
     if (inq.cancelled_at || inq.status === 'cancelled') return 'Cancelled';
+    if (inq.status === 'lost') return 'Lost Lead';
     if (inq.status === 'in_review' || (!inq.has_quotation && inq.manufacturing_review?.status === 'pending')) return 'In Review';
     return inq.status.split('_').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
   };
@@ -450,14 +454,17 @@ export default function OrdersScreen() {
   const filteredOrders = activeTab === 'all'
     ? orders
     : orders.filter(o => o.status === activeTab);
-  // Active inquiries: not yet converted to an order, not cancelled
-  const activeInquiries = inquiries.filter(inq => !inq.has_order && !inq.cancelled_at);
+  const isClosedInquiry = (inq: Inquiry) =>
+    Boolean(inq.cancelled_at) || ['cancelled', 'lost'].includes(String(inq.status || '').toLowerCase());
+
+  // Active inquiries: not yet converted to an order, not cancelled/lost
+  const activeInquiries = inquiries.filter(inq => !inq.has_order && !isClosedInquiry(inq));
   // All inquiries for history tab (already sorted newest-first by backend)
   const allInquiries = inquiries;
-  const cancelledInquiriesCount = inquiries.filter(inq => Boolean(inq.cancelled_at)).length;
+  const cancelledInquiriesCount = inquiries.filter(isClosedInquiry).length;
   const convertedInquiriesCount = inquiries.filter(inq => inq.has_order).length;
   const filteredHistoryInquiries = allInquiries.filter((inq) => {
-    if (historyFilter === 'cancelled') return Boolean(inq.cancelled_at);
+    if (historyFilter === 'cancelled') return isClosedInquiry(inq);
     if (historyFilter === 'converted') return inq.has_order;
     return true;
   });
@@ -542,6 +549,10 @@ export default function OrdersScreen() {
             activeInquiries.map((inq) => {
               const inqTitle = getBrandTitle(inq, `Inquiry #${inq.client_inquiry_number ?? inq.inquiry_id}`);
               const reviewMeta = manufacturingReviewMeta(inq);
+              const isSuggestion = (inq.customizations ?? []).some((c: any) =>
+                String(c.customization_type ?? '').toLowerCase().startsWith('new product request') ||
+                String(c.client_notes ?? '').includes('Request Type: New Product Concept')
+              );
               return (
                 <View key={inq.inquiry_id} style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
                   <View style={styles.cardHeader}>
@@ -549,8 +560,8 @@ export default function OrdersScreen() {
                       {inqTitle}
                       {inq.customizations?.[0]?.packaging_type ? ` — ${inq.customizations[0].packaging_type}` : ''}
                     </Text>
-                    <View style={[styles.badge, { backgroundColor: inquiryStatusColor(inq) }]}>
-                      <Text style={styles.badgeText}>{inquiryStatusLabel(inq)}</Text>
+                    <View style={[styles.badge, { backgroundColor: isSuggestion ? '#D97706' : inquiryStatusColor(inq) }]}>
+                      <Text style={styles.badgeText}>{isSuggestion ? 'Under Consideration' : inquiryStatusLabel(inq)}</Text>
                     </View>
                   </View>
 
@@ -585,6 +596,34 @@ export default function OrdersScreen() {
                         </TouchableOpacity>
                       </View>
                     )}
+                  {(() => {
+                    const isProductSuggestion = (inq.customizations ?? []).some((c: any) =>
+                      String(c.customization_type ?? '').toLowerCase().startsWith('new product request') ||
+                      String(c.client_notes ?? '').includes('Request Type: New Product Concept')
+                    );
+
+                    if (isProductSuggestion) {
+                      return (
+                        <View style={{
+                          marginTop: 8,
+                          padding: 12,
+                          borderRadius: 10,
+                          borderWidth: 1,
+                          borderColor: '#F59E0B55',
+                          backgroundColor: '#F59E0B14',
+                        }}>
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: '#F59E0B', marginBottom: 4 }}>
+                            Product Suggestion — Catalog Consideration
+                          </Text>
+                          <Text style={{ fontSize: 12, lineHeight: 18, color: colors.textSecondary }}>
+                            Logged for BMANNY product review. No payment is required — you will be notified if BMANNY launches this product in the catalog.
+                          </Text>
+                        </View>
+                      );
+                    }
+
+                    return (
+                      <>
                     <View style={styles.row}>
                       <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Quotation:</Text>
                       <Text style={[styles.rowValue, { color: inq.has_quotation ? '#4CAF50' : colors.textSecondary }]}>
@@ -616,6 +655,9 @@ export default function OrdersScreen() {
                         </Text>
                       </View>
                     )}
+                      </>
+                    );
+                  })()}
                   </View>
 
                   {inq.product_specification && !reviewMeta && (
@@ -627,7 +669,10 @@ export default function OrdersScreen() {
                     </TouchableOpacity>
                   )}
 
-                  {inq.has_quotation && inq.quotation_status === 'sent' && !inq.payment_submitted_at && inq.manufacturing_review?.status !== 'unavailable' ? (
+                  {!(inq.customizations ?? []).some((c: any) =>
+                    String(c.customization_type ?? '').toLowerCase().startsWith('new product request') ||
+                    String(c.client_notes ?? '').includes('Request Type: New Product Concept')
+                  ) && inq.has_quotation && inq.quotation_status === 'sent' && !inq.payment_submitted_at && inq.manufacturing_review?.status !== 'unavailable' ? (
                     inq.quotation_stock_available === false ? (
                       <View style={[styles.badge, { backgroundColor: '#D97706', alignSelf: 'flex-start', marginTop: 8 }]}>
                         <Text style={styles.badgeText}>48h Stock Hold Expired — Contact Sales Before Paying</Text>
@@ -674,7 +719,7 @@ export default function OrdersScreen() {
                     </View>
                   ) : null}
 
-                  {canCancelInquiry(inq) && (
+                  {!isSuggestion && canCancelInquiry(inq) && (
                     <TouchableOpacity
                       style={[styles.cancelInquiryBtn, { borderColor: '#E53935' }]}
                       onPress={() => openCancelModal(inq, inqTitle)}
@@ -701,7 +746,7 @@ export default function OrdersScreen() {
               [
                 { id: 'all', label: `All (${allInquiries.length})` },
                 { id: 'converted', label: `Converted (${convertedInquiriesCount})` },
-                { id: 'cancelled', label: `Cancelled (${cancelledInquiriesCount})` },
+                { id: 'cancelled', label: `Cancelled / Lost (${cancelledInquiriesCount})` },
               ] as const
             ).map((chip) => {
               const active = historyFilter === chip.id;
@@ -745,8 +790,21 @@ export default function OrdersScreen() {
             ) : (
               filteredHistoryInquiries.map((inq) => {
                 const inqTitle = getBrandTitle(inq, `Inquiry #${inq.client_inquiry_number ?? inq.inquiry_id}`);
-                const isCancelled = !!inq.cancelled_at;
+                const isLost = String(inq.status || '').toLowerCase() === 'lost' && !inq.cancelled_at;
+                const isCancelled = isClosedInquiry(inq);
                 const convertedToOrder = inq.has_order;
+                const closedReason =
+                  (inq.cancellation_reason && inq.cancellation_reason.trim()) ||
+                  (inq.lost_reason && inq.lost_reason.trim()) ||
+                  (inq.sales_remarks && inq.sales_remarks.trim()) ||
+                  'Closed by BMANNY Sales';
+                const extraRemarks =
+                  inq.sales_remarks &&
+                  inq.sales_remarks.trim() &&
+                  inq.sales_remarks.trim() !== closedReason
+                    ? inq.sales_remarks.trim()
+                    : null;
+                const closedDate = inq.cancelled_at || inq.updated_at;
                 return (
                   <View
                     key={inq.inquiry_id}
@@ -813,22 +871,31 @@ export default function OrdersScreen() {
                           {new Date(inq.created_at).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })}
                         </Text>
                       </View>
-                      {isCancelled && inq.cancelled_at ? (
+                      {isCancelled ? (
                         <>
-                          <View style={styles.row}>
-                            <Text style={[styles.rowLabel, { color: '#E53935' }]}>Cancelled:</Text>
-                            <Text style={[styles.rowValue, { color: '#E53935' }]}>
-                              {new Date(inq.cancelled_at).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })}
-                            </Text>
-                          </View>
-                          {inq.cancellation_reason ? (
-                            <View style={[styles.cancelReasonBox, { borderColor: 'rgba(229, 57, 53, 0.35)', backgroundColor: 'rgba(229, 57, 53, 0.08)' }]}>
-                              <Text style={styles.cancelReasonLabel}>CANCELLATION REASON</Text>
-                              <Text style={[styles.cancelReasonText, { color: colors.text }]}>
-                                {inq.cancellation_reason}
+                          {closedDate ? (
+                            <View style={styles.row}>
+                              <Text style={[styles.rowLabel, { color: '#E53935' }]}>
+                                {isLost ? 'Closed:' : 'Cancelled:'}
+                              </Text>
+                              <Text style={[styles.rowValue, { color: '#E53935' }]}>
+                                {new Date(closedDate).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })}
                               </Text>
                             </View>
                           ) : null}
+                          <View style={[styles.cancelReasonBox, { borderColor: 'rgba(229, 57, 53, 0.35)', backgroundColor: 'rgba(229, 57, 53, 0.08)' }]}>
+                            <Text style={styles.cancelReasonLabel}>
+                              {isLost ? 'LOST / CLOSED REASON' : 'CANCELLATION REASON'}
+                            </Text>
+                            <Text style={[styles.cancelReasonText, { color: colors.text }]}>
+                              {closedReason}
+                            </Text>
+                            {extraRemarks ? (
+                              <Text style={[styles.cancelReasonText, { color: colors.textSecondary, marginTop: 4, fontSize: 12 }]}>
+                                Remarks: {extraRemarks}
+                              </Text>
+                            ) : null}
+                          </View>
                         </>
                       ) : null}
                     </View>

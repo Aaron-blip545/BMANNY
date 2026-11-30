@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use App\Models\BusinessClient;
 use App\Models\ClientPackagingBalance;
 use App\Models\Inquiry;
 use App\Models\InquiryCustomization;
@@ -13,6 +14,18 @@ use Illuminate\Support\Facades\DB;
 
 class InquiryController extends Controller
 {
+    private function blockedIfNuisance(?BusinessClient $client)
+    {
+        if ($client && $client->is_flagged_nuisance) {
+            return response()->json([
+                'message' => 'Your account is currently flagged for repeated cancellations or lost leads. You cannot submit a new inquiry until BMANNY Admin or Sales unflags your account.',
+                'flagged_nuisance' => true,
+            ], 403);
+        }
+
+        return null;
+    }
+
     public function store(Request $request)
     {
         $request->validate([
@@ -29,6 +42,11 @@ class InquiryController extends Controller
             'customizations.*.requested_ingredient_note' => 'nullable|string|max:2000',
             'customizations.*.client_notes' => 'nullable|string',
         ]);
+
+        $client = BusinessClient::find($request->client_id) ?? $request->user()?->businessClient;
+        if ($blocked = $this->blockedIfNuisance($client)) {
+            return $blocked;
+        }
 
         // Enforce Starter Package selectable MOQ bounds (min 100, max 500 pouches)
         foreach ($request->customizations as $idx => $cust) {
@@ -135,6 +153,10 @@ class InquiryController extends Controller
             return response()->json([
                 'message' => 'Your business client profile could not be located.',
             ], 422);
+        }
+
+        if ($blocked = $this->blockedIfNuisance($client)) {
+            return $blocked;
         }
 
         $productName = trim($data['product_name']);
@@ -324,6 +346,9 @@ class InquiryController extends Controller
                     ] : null,
                     'cancelled_at'         => $inquiry->cancelled_at,
                     'cancellation_reason'  => $inquiry->cancellation_reason,
+                    'lost_reason'          => $inquiry->lost_reason,
+                    'sales_remarks'        => $inquiry->sales_remarks,
+                    'updated_at'           => $inquiry->updated_at,
                 ];
             })
             ->reverse()
@@ -426,6 +451,10 @@ class InquiryController extends Controller
 
         if (! $client) {
             return response()->json(['message' => 'No business client profile found.'], 422);
+        }
+
+        if ($blocked = $this->blockedIfNuisance($client)) {
+            return $blocked;
         }
 
         // Load order with customization chain
@@ -579,6 +608,10 @@ class InquiryController extends Controller
         $client = $request->user()->businessClient;
         if (! $client) {
             return response()->json(['message' => 'No business client profile found.'], 422);
+        }
+
+        if ($blocked = $this->blockedIfNuisance($client)) {
+            return $blocked;
         }
 
         $balance = ClientPackagingBalance::with([

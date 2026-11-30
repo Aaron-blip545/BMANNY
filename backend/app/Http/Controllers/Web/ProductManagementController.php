@@ -240,7 +240,59 @@ class ProductManagementController extends Controller
             ]);
         }
 
-        return back()->with('success', 'Product added successfully and is now active in the catalog.');
+        // Auto-notify clients who previously requested a matching unoffered product
+        $notifiedClients = 0;
+        if ($productType->is_active && $productType->name) {
+            $newNameLower = mb_strtolower(trim($productType->name));
+            $keywords = array_values(array_filter(
+                preg_split('/\s+/', $newNameLower) ?: [],
+                fn ($w) => mb_strlen($w) >= 4
+            ));
+
+            $matchingRequests = \App\Models\InquiryCustomization::with('inquiry.client.user')
+                ->where('customization_type', 'like', 'New Product Request%')
+                ->get()
+                ->filter(function ($c) use ($newNameLower, $keywords) {
+                    $requested = mb_strtolower(trim(preg_replace('/^New Product Request\s*[—-]\s*/u', '', (string) $c->customization_type)));
+                    if ($requested === '') {
+                        return false;
+                    }
+                    if (str_contains($newNameLower, $requested) || str_contains($requested, $newNameLower)) {
+                        return true;
+                    }
+                    foreach ($keywords as $kw) {
+                        if (str_contains($requested, $kw)) {
+                            return true;
+                        }
+                    }
+                    return false;
+                });
+
+            $notifiedUserIds = [];
+            foreach ($matchingRequests as $req) {
+                $userId = $req->inquiry?->client?->user?->user_id;
+                if ($userId && ! in_array($userId, $notifiedUserIds, true)) {
+                    \App\Services\NotificationService::send(
+                        $userId,
+                        'product_launch',
+                        "Requested Product Now Available!",
+                        "Good news! {$productType->name} has been added to the BMANNY catalog. You can now view it and submit a product inquiry.",
+                        [
+                            'product_type_id' => $productType->product_type_id,
+                            'product_name'    => $productType->name,
+                        ]
+                    );
+                    $notifiedUserIds[] = $userId;
+                    $notifiedClients++;
+                }
+            }
+        }
+
+        $msg = $notifiedClients > 0
+            ? "Product added to the catalog and {$notifiedClients} interested client(s) were notified."
+            : 'Product added successfully and is now active in the catalog.';
+
+        return back()->with('success', $msg);
     }
 
     /**
