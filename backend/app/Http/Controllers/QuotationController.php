@@ -124,12 +124,24 @@ class QuotationController extends Controller
         if ($quotation->is_expired) {
             if ($quotation->status === 'sent') {
                 $quotation->update(['status' => 'expired']);
+                \App\Services\InventoryService::releaseQuotationReservations($quotation, 'expired', 'Quotation expired');
             }
             return response()->json(['message' => 'This quotation has expired. Please request a revised quotation from Sales.'], 422);
         }
 
         if ($quotation->status !== 'sent') {
             return response()->json(['message' => 'This quotation is not awaiting payment.'], 422);
+        }
+
+        // Prevent Day 3–7 payment trap: if the 48h hold expired and another order took the stock,
+        // stop payment submission before the client sends money.
+        $stockCheck = \App\Services\InventoryService::checkQuotationStockForPayment($quotation);
+        if (! $stockCheck['available']) {
+            $shortNames = array_map(fn ($s) => $s['name'], $stockCheck['shortages']);
+            return response()->json([
+                'message'   => 'Ingredients for this quotation are currently unavailable (' . implode(', ', array_slice($shortNames, 0, 3)) . ') because the 48-hour stock hold expired. Please contact Sales before sending payment.',
+                'shortages' => $stockCheck['shortages'],
+            ], 422);
         }
 
         $validated = $request->validate([
@@ -142,6 +154,18 @@ class QuotationController extends Controller
         $path = $request->hasFile('proof')
             ? $request->file('proof')->store('payment-proofs', 'public')
             : null;
+
+        // If the 48h hold had expired (or wasn't active) but stock is still free, re-lock it
+        // now so nobody can claim the ingredients while Sales verifies the payment proof.
+        if ($quotation->reservation_status !== 'held') {
+            try {
+                \App\Services\InventoryService::reserveForQuotation($quotation, 48);
+            } catch (\Throwable $e) {
+                return response()->json([
+                    'message' => 'Ingredients became unavailable while submitting payment. Please contact Sales before paying.',
+                ], 422);
+            }
+        }
 
         $quotation->update([
             'payment_method' => $validated['payment_method'],

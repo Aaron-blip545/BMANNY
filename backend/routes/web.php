@@ -175,6 +175,8 @@ Route::middleware(['backend.auth'])->group(function () {
         Route::post('quotations', [SalesAgentController::class, 'storeQuotation'])->name('quotations.store');
         Route::post('quotations/{id}/accept', [SalesAgentController::class, 'acceptQuotation'])->name('quotations.accept');
         Route::post('quotations/{id}/reject-payment', [SalesAgentController::class, 'rejectPayment'])->name('quotations.reject-payment');
+        Route::post('quotations/{id}/release-hold', [SalesAgentController::class, 'releaseQuotationHold'])->name('quotations.release-hold');
+        Route::post('quotations/{id}/reserve-hold', [SalesAgentController::class, 'reserveQuotationHold'])->name('quotations.reserve-hold');
         Route::post('orders/{id}/verify-balance-payment', [SalesAgentController::class, 'verifyBalancePayment'])->name('orders.verify-balance-payment');
         Route::get('orders/{id}/payment-receipt/{milestone}', [PaymentReceiptController::class, 'show'])->name('orders.payment-receipt');
         Route::post('inquiries/{inquiry_id}/product-request', [ProductRequestReviewController::class, 'submit'])

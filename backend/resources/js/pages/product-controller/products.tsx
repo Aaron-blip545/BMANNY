@@ -339,11 +339,10 @@ function RawMaterialCombobox({
                                         setOpen(false);
                                         setSearchQuery('');
                                     }}
-                                    className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
-                                        isSelected
-                                            ? 'bg-primary/10 text-primary font-semibold'
-                                            : 'text-foreground hover:bg-muted/40 font-medium'
-                                    }`}
+                                    className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${isSelected
+                                        ? 'bg-primary/10 text-primary font-semibold'
+                                        : 'text-foreground hover:bg-muted/40 font-medium'
+                                        }`}
                                 >
                                     <div className="min-w-0 pr-2">
                                         <p className="truncate text-xs">{mat.name}</p>
@@ -384,7 +383,7 @@ export default function ProductsPage({
     const [isFormOpen, setIsFormOpen] = useState(false);
     const [editingProduct, setEditingProduct] = useState<CatalogProduct | null>(null);
     const [submitting, setSubmitting] = useState(false);
-    const [modalTab, setModalTab] = useState<'general' | 'bom' | 'starter' | 'gold' | 'elite'>('general');
+    const [modalTab, setModalTab] = useState<'general' | 'bom' | 'starter' | 'gold' | 'elite' | 'packaging' | 'customization' | 'moq'>('general');
 
     // ── Delete confirmation state ──────────────────────────────────────
     const [isDeleteOpen, setIsDeleteOpen] = useState(false);
@@ -1967,7 +1966,7 @@ export default function ProductsPage({
                             >
                                 Cancel
                             </Button>
-                            {modalTab === 'general' ? (
+                            {modalTab === 'general' || modalTab === 'packaging' || modalTab === 'customization' || modalTab === 'moq' ? (
                                 <Button
                                     type="submit"
                                     form="product-modal-form"

@@ -63,12 +63,15 @@ class OrderController extends Controller
             $quotation = Quotation::findOrFail($request->quotation_id);
 
             // 3. Create the parent Order record
+            $isRush = (bool) ($quotation->is_rush ?? ($quotation->product_specification['is_rush'] ?? false));
             $order = Order::create([
                 // FIXED: matches Order's own $fillable ('client_id'), and
                 // the real column on the orders table.
                 'client_id' => $request->client_id,
                 'quotation_id' => $quotation->quotation_id,
                 'total_amount' => $quotation->total_amount,
+                'priority' => $isRush ? 'rush' : 'normal',
+                'estimated_completion_date' => $isRush ? now()->addDays(4)->toDateString() : now()->addDays(14)->toDateString(),
                 // Orders begin only after payment approval, so the first
                 // fulfillment stage is Approved.
                 'status' => 'approved',
@@ -114,6 +117,9 @@ class OrderController extends Controller
             $quotation->update(['status' => 'accepted']);
 
             DB::commit();
+
+            // Automated customer email notification (consolidated into 1 email to prevent spam)
+            \App\Services\CustomerEmailNotificationService::sendOrderConfirmedAndApproved($order, (float) ($order->initial_payment_amount ?? 0));
 
             return response()->json([
                 'message' => 'Order successfully created and inventory updated.',

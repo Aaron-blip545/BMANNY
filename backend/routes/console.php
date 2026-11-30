@@ -11,3 +11,7 @@ Artisan::command('inspire', function () {
 
 // Production scheduler: creates a notification once a scheduled follow-up is due.
 Schedule::call(fn () => app(FollowUpReminderService::class)->sendDueReminders())->everyMinute();
+
+// Release expired 48-hour ingredient holds and expire overdue quotations.
+Schedule::call(fn () => \App\Services\InventoryService::releaseExpiredReservations())->everyFiveMinutes();
+Schedule::call(fn () => \App\Models\Quotation::expireOverdue())->everyFiveMinutes();

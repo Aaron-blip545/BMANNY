@@ -109,6 +109,9 @@ interface Inquiry {
   quotation_status: string | null;
   quotation_item_details?: string | null;
   quotation_valid_until?: string | null;
+  quotation_stock_reserved_until?: string | null;
+  quotation_reservation_status?: 'none' | 'held' | 'consumed' | 'released' | 'expired' | null;
+  quotation_stock_available?: boolean;
   quotation_payment_method?: string | null;
   quotation_created_at?: string | null;
   product_specification?: {
@@ -625,29 +628,42 @@ export default function OrdersScreen() {
                   )}
 
                   {inq.has_quotation && inq.quotation_status === 'sent' && !inq.payment_submitted_at && inq.manufacturing_review?.status !== 'unavailable' ? (
-                    <TouchableOpacity
-                      style={styles.viewBtn}
-                      onPress={() => {
-                        const totalQ = Number(inq.quotation_amount ?? 0);
-                        const dueNow = Number(inq.quotation_payment_due_amount ?? inq.quotation_amount ?? 0);
-                        const remBal = inq.quotation_balance_due_amount != null
-                          ? Number(inq.quotation_balance_due_amount)
-                          : Math.max(0, totalQ - dueNow);
-                        router.push({
-                          pathname: '/payment-method',
-                          params: {
-                            quotationId: String(inq.quotation_id),
-                            amount: String(dueNow),
-                            totalQuotation: String(totalQ),
-                            remainingBalance: String(remBal),
-                            dueLabel: remBal > 0 ? 'Before production' : 'Full payment',
-                            validUntil: inq.quotation_valid_until || '',
-                          },
-                        });
-                      }}
-                    >
-                      <Text style={styles.viewBtnText}>Pay Now</Text>
-                    </TouchableOpacity>
+                    inq.quotation_stock_available === false ? (
+                      <View style={[styles.badge, { backgroundColor: '#D97706', alignSelf: 'flex-start', marginTop: 8 }]}>
+                        <Text style={styles.badgeText}>48h Stock Hold Expired — Contact Sales Before Paying</Text>
+                      </View>
+                    ) : (
+                      <View style={{ marginTop: 4 }}>
+                        {inq.quotation_reservation_status === 'held' && inq.quotation_stock_reserved_until && (
+                          <Text style={{ fontSize: 11, fontWeight: '600', color: '#D97706', marginBottom: 4 }}>
+                            Ingredients held until {new Date(inq.quotation_stock_reserved_until).toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                          </Text>
+                        )}
+                        <TouchableOpacity
+                          style={styles.viewBtn}
+                          onPress={() => {
+                            const totalQ = Number(inq.quotation_amount ?? 0);
+                            const dueNow = Number(inq.quotation_payment_due_amount ?? inq.quotation_amount ?? 0);
+                            const remBal = inq.quotation_balance_due_amount != null
+                              ? Number(inq.quotation_balance_due_amount)
+                              : Math.max(0, totalQ - dueNow);
+                            router.push({
+                              pathname: '/payment-method',
+                              params: {
+                                quotationId: String(inq.quotation_id),
+                                amount: String(dueNow),
+                                totalQuotation: String(totalQ),
+                                remainingBalance: String(remBal),
+                                dueLabel: remBal > 0 ? 'Before production' : 'Full payment',
+                                validUntil: inq.quotation_valid_until || '',
+                              },
+                            });
+                          }}
+                        >
+                          <Text style={styles.viewBtnText}>Pay Now</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )
                   ) : inq.has_quotation && inq.quotation_status === 'sent' && inq.payment_submitted_at ? (
                     <View style={[styles.badge, { backgroundColor: '#2196F3', alignSelf: 'flex-start', marginTop: 8 }]}>
                       <Text style={styles.badgeText}>Payment Submitted — Awaiting Confirmation</Text>
@@ -728,99 +744,99 @@ export default function OrdersScreen() {
               </View>
             ) : (
               filteredHistoryInquiries.map((inq) => {
-              const inqTitle = getBrandTitle(inq, `Inquiry #${inq.client_inquiry_number ?? inq.inquiry_id}`);
-              const isCancelled = !!inq.cancelled_at;
-              const convertedToOrder = inq.has_order;
-              return (
-                <View
-                  key={inq.inquiry_id}
-                  style={[
-                    styles.card,
-                    { backgroundColor: colors.card, borderColor: colors.border },
-                    isCancelled && styles.cardCancelled,
-                  ]}
-                >
-                  <View style={styles.receiptHeader}>
-                    <View style={styles.receiptHeaderLeft}>
-                      <Text style={[styles.cardTitle, { color: isCancelled ? colors.textSecondary : colors.text }]}>
-                        {inqTitle}
-                      </Text>
-                      {inq.customizations?.[0]?.packaging_type ? (
-                        <Text style={[styles.receiptSubtitle, { color: colors.textSecondary }]}>
-                          {inq.customizations[0].packaging_type}
+                const inqTitle = getBrandTitle(inq, `Inquiry #${inq.client_inquiry_number ?? inq.inquiry_id}`);
+                const isCancelled = !!inq.cancelled_at;
+                const convertedToOrder = inq.has_order;
+                return (
+                  <View
+                    key={inq.inquiry_id}
+                    style={[
+                      styles.card,
+                      { backgroundColor: colors.card, borderColor: colors.border },
+                      isCancelled && styles.cardCancelled,
+                    ]}
+                  >
+                    <View style={styles.receiptHeader}>
+                      <View style={styles.receiptHeaderLeft}>
+                        <Text style={[styles.cardTitle, { color: isCancelled ? colors.textSecondary : colors.text }]}>
+                          {inqTitle}
                         </Text>
-                      ) : null}
-                    </View>
-                    <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                      <View style={[styles.badge, { backgroundColor: inquiryStatusColor(inq) }]}>
-                        <Text style={styles.badgeText}>{inquiryStatusLabel(inq)}</Text>
+                        {inq.customizations?.[0]?.packaging_type ? (
+                          <Text style={[styles.receiptSubtitle, { color: colors.textSecondary }]}>
+                            {inq.customizations[0].packaging_type}
+                          </Text>
+                        ) : null}
                       </View>
-                      {convertedToOrder && (
-                        <View style={[styles.badge, { backgroundColor: '#4CAF50' }]}>
-                          <Text style={styles.badgeText}>✓ Order Created</Text>
+                      <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                        <View style={[styles.badge, { backgroundColor: inquiryStatusColor(inq) }]}>
+                          <Text style={styles.badgeText}>{inquiryStatusLabel(inq)}</Text>
                         </View>
-                      )}
+                        {convertedToOrder && (
+                          <View style={[styles.badge, { backgroundColor: '#4CAF50' }]}>
+                            <Text style={styles.badgeText}>✓ Order Created</Text>
+                          </View>
+                        )}
+                      </View>
                     </View>
-                  </View>
 
-                  <View style={[styles.receiptDivider, { borderColor: colors.border }]} />
+                    <View style={[styles.receiptDivider, { borderColor: colors.border }]} />
 
-                  <View style={styles.cardBody}>
-                    <View style={styles.row}>
-                      <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Inquiry #</Text>
-                      <Text style={[styles.rowValue, { color: colors.text }]}>
-                        {inq.client_inquiry_number ?? inq.inquiry_id}
-                      </Text>
-                    </View>
-                    {inq.has_quotation && inq.quotation_amount ? (
+                    <View style={styles.cardBody}>
                       <View style={styles.row}>
-                        <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Quoted Amount:</Text>
-                        <Text style={[styles.rowValue, { color: '#4CAF50', fontWeight: '800' }]}>
-                          ₱{parseFloat(inq.quotation_amount).toLocaleString()}
+                        <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Inquiry #</Text>
+                        <Text style={[styles.rowValue, { color: colors.text }]}>
+                          {inq.client_inquiry_number ?? inq.inquiry_id}
                         </Text>
                       </View>
-                    ) : (
-                      <View style={styles.row}>
-                        <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Quotation:</Text>
-                        <Text style={[styles.rowValue, { color: colors.textSecondary }]}>No quote received</Text>
-                      </View>
-                    )}
-                    {inq.customizations?.[0]?.serving_size ? (
-                      <View style={styles.row}>
-                        <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Specs:</Text>
-                        <Text style={[styles.rowValue, { color: colors.text }]}>{inq.customizations[0].serving_size}</Text>
-                      </View>
-                    ) : null}
-                    <View style={styles.row}>
-                      <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Submitted:</Text>
-                      <Text style={[styles.rowValue, { color: colors.text }]}>
-                        {new Date(inq.created_at).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })}
-                      </Text>
-                    </View>
-                    {isCancelled && inq.cancelled_at ? (
-                      <>
+                      {inq.has_quotation && inq.quotation_amount ? (
                         <View style={styles.row}>
-                          <Text style={[styles.rowLabel, { color: '#E53935' }]}>Cancelled:</Text>
-                          <Text style={[styles.rowValue, { color: '#E53935' }]}>
-                            {new Date(inq.cancelled_at).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })}
+                          <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Quoted Amount:</Text>
+                          <Text style={[styles.rowValue, { color: '#4CAF50', fontWeight: '800' }]}>
+                            ₱{parseFloat(inq.quotation_amount).toLocaleString()}
                           </Text>
                         </View>
-                        {inq.cancellation_reason ? (
-                          <View style={[styles.cancelReasonBox, { borderColor: 'rgba(229, 57, 53, 0.35)', backgroundColor: 'rgba(229, 57, 53, 0.08)' }]}>
-                            <Text style={styles.cancelReasonLabel}>CANCELLATION REASON</Text>
-                            <Text style={[styles.cancelReasonText, { color: colors.text }]}>
-                              {inq.cancellation_reason}
+                      ) : (
+                        <View style={styles.row}>
+                          <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Quotation:</Text>
+                          <Text style={[styles.rowValue, { color: colors.textSecondary }]}>No quote received</Text>
+                        </View>
+                      )}
+                      {inq.customizations?.[0]?.serving_size ? (
+                        <View style={styles.row}>
+                          <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Specs:</Text>
+                          <Text style={[styles.rowValue, { color: colors.text }]}>{inq.customizations[0].serving_size}</Text>
+                        </View>
+                      ) : null}
+                      <View style={styles.row}>
+                        <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Submitted:</Text>
+                        <Text style={[styles.rowValue, { color: colors.text }]}>
+                          {new Date(inq.created_at).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })}
+                        </Text>
+                      </View>
+                      {isCancelled && inq.cancelled_at ? (
+                        <>
+                          <View style={styles.row}>
+                            <Text style={[styles.rowLabel, { color: '#E53935' }]}>Cancelled:</Text>
+                            <Text style={[styles.rowValue, { color: '#E53935' }]}>
+                              {new Date(inq.cancelled_at).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })}
                             </Text>
                           </View>
-                        ) : null}
-                      </>
-                    ) : null}
+                          {inq.cancellation_reason ? (
+                            <View style={[styles.cancelReasonBox, { borderColor: 'rgba(229, 57, 53, 0.35)', backgroundColor: 'rgba(229, 57, 53, 0.08)' }]}>
+                              <Text style={styles.cancelReasonLabel}>CANCELLATION REASON</Text>
+                              <Text style={[styles.cancelReasonText, { color: colors.text }]}>
+                                {inq.cancellation_reason}
+                              </Text>
+                            </View>
+                          ) : null}
+                        </>
+                      ) : null}
+                    </View>
                   </View>
-                </View>
-              );
-            })
-          )}
-        </ScrollView>
+                );
+              })
+            )}
+          </ScrollView>
         </>
       )}
 

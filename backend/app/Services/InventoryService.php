@@ -3,11 +3,15 @@
 namespace App\Services;
 
 use App\Models\ClientPackagingBalance;
+use App\Models\InventoryReservation;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductPackage;
 use App\Models\ProductType;
+use App\Models\Quotation;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class InventoryService
 {
@@ -275,6 +279,313 @@ class InventoryService
     }
 
     /**
+     * Calculate required BOM raw materials directly from a Quotation.
+     *
+     * @return array<int, array{product: Product, quantity: float}>
+     */
+    public static function calculateRequiredMaterialsForQuotation(Quotation $quotation): array
+    {
+        $virtualOrder = new Order([
+            'quotation_id' => $quotation->quotation_id,
+            'total_amount' => $quotation->total_amount,
+            'status'       => 'approved',
+        ]);
+        $virtualOrder->setRelation('quotation', $quotation);
+        $virtualOrder->setRelation('items', collect());
+
+        return self::calculateRequiredMaterials($virtualOrder);
+    }
+
+    /**
+     * Sum active reserved quantities per product_id across all live holds.
+     * Holds remain protected while expires_at > now() OR the quotation already
+     * has payment_submitted_at waiting on Sales verification.
+     *
+     * @param array<int> $productIds
+     * @return array<int, float>
+     */
+    public static function getReservedQuantities(array $productIds, ?int $excludeQuotationId = null): array
+    {
+        if (empty($productIds) || ! Schema::hasTable('inventory_reservations')) {
+            return [];
+        }
+
+        $query = InventoryReservation::query()
+            ->selectRaw('inventory_reservations.product_id, SUM(inventory_reservations.quantity) as total_reserved')
+            ->join('quotations', 'quotations.quotation_id', '=', 'inventory_reservations.quotation_id')
+            ->where('inventory_reservations.status', 'active')
+            ->whereIn('inventory_reservations.product_id', $productIds)
+            ->where('quotations.status', 'sent')
+            ->where(function ($q) {
+                $q->where('inventory_reservations.expires_at', '>', now())
+                    ->orWhereNotNull('quotations.payment_submitted_at');
+            });
+
+        if ($excludeQuotationId !== null) {
+            $query->where('inventory_reservations.quotation_id', '!=', $excludeQuotationId);
+        }
+
+        $rows = $query->groupBy('inventory_reservations.product_id')->get();
+
+        $map = [];
+        foreach ($rows as $row) {
+            $map[(int) $row->product_id] = round((float) $row->total_reserved, 6);
+        }
+
+        return $map;
+    }
+
+    /**
+     * Release all 48-hour ingredient holds whose window elapsed without payment proof.
+     * Safe to call lazily on page loads and via the Laravel scheduler.
+     */
+    public static function releaseExpiredReservations(): int
+    {
+        if (! Schema::hasTable('inventory_reservations')) {
+            return 0;
+        }
+
+        $expiredIds = InventoryReservation::query()
+            ->select('inventory_reservations.reservation_id', 'inventory_reservations.quotation_id')
+            ->join('quotations', 'quotations.quotation_id', '=', 'inventory_reservations.quotation_id')
+            ->where('inventory_reservations.status', 'active')
+            ->where(function ($q) {
+                $q->where(function ($exp) {
+                    $exp->where('inventory_reservations.expires_at', '<=', now())
+                        ->whereNull('quotations.payment_submitted_at');
+                })->orWhere('quotations.status', '!=', 'sent');
+            })
+            ->get();
+
+        if ($expiredIds->isEmpty()) {
+            return 0;
+        }
+
+        $resIds = $expiredIds->pluck('reservation_id')->all();
+        $quoteIds = $expiredIds->pluck('quotation_id')->unique()->all();
+
+        InventoryReservation::whereIn('reservation_id', $resIds)->update([
+            'status'         => 'expired',
+            'released_at'    => now(),
+            'release_reason' => '48-hour hold expired without payment',
+            'updated_at'     => now(),
+        ]);
+
+        if (Schema::hasColumn('quotations', 'reservation_status')) {
+            Quotation::whereIn('quotation_id', $quoteIds)
+                ->where('reservation_status', 'held')
+                ->update([
+                    'reservation_status' => 'expired',
+                ]);
+        }
+
+        return count($resIds);
+    }
+
+    /**
+     * Reserve BOM raw materials for a Quotation for the specified hold window (default 48h).
+     * Throws an exception if available stock (on-hand minus other active holds) is insufficient.
+     *
+     * @return array{reserved: bool, items: array, expires_at: \Illuminate\Support\Carbon|null}
+     * @throws \Exception
+     */
+    public static function reserveForQuotation(Quotation $quotation, int $hours = 48): array
+    {
+        if (! Schema::hasTable('inventory_reservations')) {
+            return ['reserved' => false, 'items' => [], 'expires_at' => null];
+        }
+
+        self::releaseExpiredReservations();
+
+        $requiredMaterials = self::calculateRequiredMaterialsForQuotation($quotation);
+        if (empty($requiredMaterials)) {
+            $quotation->update([
+                'stock_reserved_until' => null,
+                'reservation_status'   => 'none',
+            ]);
+
+            return ['reserved' => false, 'items' => [], 'expires_at' => null];
+        }
+
+        $expiresAt = now()->addHours($hours);
+        if ($quotation->valid_until) {
+            $validUntilEnd = $quotation->valid_until->copy()->endOfDay();
+            if ($validUntilEnd->lt($expiresAt)) {
+                $expiresAt = $validUntilEnd;
+            }
+        }
+        $created = [];
+
+        DB::transaction(function () use ($quotation, $requiredMaterials, $expiresAt, &$created) {
+            // Clear any prior active hold for this same quotation before re-locking
+            InventoryReservation::where('quotation_id', $quotation->quotation_id)
+                ->where('status', 'active')
+                ->update([
+                    'status'         => 'released',
+                    'released_at'    => now(),
+                    'release_reason' => 'Replaced by renewed hold',
+                ]);
+
+            $productIds = array_map('intval', array_keys($requiredMaterials));
+            $lockedProducts = Product::whereIn('product_id', $productIds)
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('product_id');
+
+            $reservedByOthers = self::getReservedQuantities($productIds, (int) $quotation->quotation_id);
+            $shortages = [];
+
+            foreach ($requiredMaterials as $pId => $item) {
+                /** @var Product|null $product */
+                $product = $lockedProducts->get($pId);
+                $needed = round((float) $item['quantity'], 6);
+                $uom = $product?->unit_of_measure ?: ($item['product']->unit_of_measure ?? 'units');
+                $onHand = $product ? (float) $product->stock_quantity : 0.0;
+                $heldElsewhere = (float) ($reservedByOthers[$pId] ?? 0.0);
+                $available = max(0.0, round($onHand - $heldElsewhere, 6));
+
+                if (! $product || $available + 1e-6 < $needed) {
+                    $reqStr = rtrim(rtrim(number_format($needed, 4, '.', ''), '0'), '.');
+                    $availStr = rtrim(rtrim(number_format($available, 4, '.', ''), '0'), '.');
+                    $heldNote = $heldElsewhere > 0
+                        ? ', ' . rtrim(rtrim(number_format($heldElsewhere, 4, '.', ''), '0'), '.') . " {$uom} held by other quotes"
+                        : '';
+                    $name = $product?->name ?? ($item['product']->name ?? "Item #{$pId}");
+                    $shortages[] = "{$name} (Need {$reqStr} {$uom}, Available {$availStr} {$uom}{$heldNote})";
+                }
+            }
+
+            if (! empty($shortages)) {
+                throw new \Exception('Cannot place 48-hour hold — insufficient available ingredients: ' . implode('; ', $shortages));
+            }
+
+            foreach ($requiredMaterials as $pId => $item) {
+                $needed = round((float) $item['quantity'], 4);
+                $res = InventoryReservation::create([
+                    'quotation_id' => $quotation->quotation_id,
+                    'product_id'   => $pId,
+                    'quantity'     => $needed,
+                    'status'       => 'active',
+                    'expires_at'   => $expiresAt,
+                ]);
+                $created[] = $res;
+            }
+
+            $quotation->update([
+                'stock_reserved_until' => $expiresAt,
+                'reservation_status'   => 'held',
+            ]);
+        });
+
+        return [
+            'reserved'   => true,
+            'items'      => $created,
+            'expires_at' => $expiresAt,
+        ];
+    }
+
+    /**
+     * Check whether required BOM ingredients for a Quotation are currently available
+     * (warehouse stock minus active holds owned by OTHER quotations).
+     * Used to prevent Day 3–7 payment submissions after a 48h hold expired and stock was taken.
+     *
+     * @return array{available: bool, shortages: array<int, array<string, mixed>>}
+     */
+    public static function checkQuotationStockForPayment(Quotation $quotation, bool $releaseExpiredFirst = true): array
+    {
+        if ($releaseExpiredFirst) {
+            self::releaseExpiredReservations();
+        }
+
+        $requiredMaterials = self::calculateRequiredMaterialsForQuotation($quotation);
+        if (empty($requiredMaterials)) {
+            return ['available' => true, 'shortages' => []];
+        }
+
+        $reservedByOthers = self::getReservedQuantities(
+            array_map('intval', array_keys($requiredMaterials)),
+            (int) $quotation->quotation_id
+        );
+
+        $shortages = [];
+        foreach ($requiredMaterials as $pId => $item) {
+            /** @var Product $product */
+            $product = $item['product'];
+            $needed = round((float) $item['quantity'], 4);
+            $heldElsewhere = (float) ($reservedByOthers[(int) $pId] ?? 0.0);
+            $available = max(0.0, round((float) $product->stock_quantity - $heldElsewhere, 4));
+            if ($available + 1e-6 < $needed) {
+                $shortages[] = [
+                    'sku'       => $product->sku ?? $product->name,
+                    'name'      => $product->name,
+                    'required'  => $needed,
+                    'available' => $available,
+                    'unit'      => $product->unit_of_measure ?? 'units',
+                ];
+            }
+        }
+
+        return [
+            'available' => empty($shortages),
+            'shortages' => $shortages,
+        ];
+    }
+
+    /**
+     * Release any active ingredient holds owned by a Quotation back into the available pool.
+     */
+    public static function releaseQuotationReservations(Quotation $quotation, string $status = 'released', ?string $reason = null): int
+    {
+        if (! Schema::hasTable('inventory_reservations')) {
+            return 0;
+        }
+
+        $targetStatus = in_array($status, ['released', 'expired'], true) ? $status : 'released';
+
+        $updated = InventoryReservation::where('quotation_id', $quotation->quotation_id)
+            ->where('status', 'active')
+            ->update([
+                'status'         => $targetStatus,
+                'released_at'    => now(),
+                'release_reason' => $reason ?: ($targetStatus === 'expired' ? 'Quotation expired' : 'Released manually'),
+            ]);
+
+        if ($updated > 0 || $quotation->reservation_status === 'held') {
+            $quotation->update([
+                'reservation_status' => $targetStatus,
+            ]);
+        }
+
+        return $updated;
+    }
+
+    /**
+     * Mark a Quotation's active holds as consumed once physical stock is deducted for its Order.
+     */
+    public static function consumeQuotationReservations(Quotation $quotation, Order $order): int
+    {
+        if (! Schema::hasTable('inventory_reservations')) {
+            return 0;
+        }
+
+        $updated = InventoryReservation::where('quotation_id', $quotation->quotation_id)
+            ->where('status', 'active')
+            ->update([
+                'status'         => 'consumed',
+                'released_at'    => now(),
+                'release_reason' => "Consumed by Order #{$order->order_id}",
+            ]);
+
+        if ($updated > 0 || $quotation->reservation_status === 'held') {
+            $quotation->update([
+                'reservation_status' => 'consumed',
+            ]);
+        }
+
+        return $updated;
+    }
+
+    /**
      * Check if there is enough inventory (and non-expired stock) for all required raw materials.
      *
      * @param Order $order
@@ -282,14 +593,22 @@ class InventoryService
      */
     public static function checkInventoryAvailability(Order $order): array
     {
+        self::releaseExpiredReservations();
+
         $requiredMaterials = self::calculateRequiredMaterials($order);
+        $reservedByOthers = self::getReservedQuantities(
+            array_map('intval', array_keys($requiredMaterials)),
+            $order->quotation_id ? (int) $order->quotation_id : null
+        );
         $shortages = [];
         $expiryRisks = [];
 
         foreach ($requiredMaterials as $pId => $item) {
             /** @var Product|null $product */
             $product = Product::find($pId);
-            $stockAvailable = $product ? (float) $product->stock_quantity : 0.0;
+            $onHand = $product ? (float) $product->stock_quantity : 0.0;
+            $heldElsewhere = (float) ($reservedByOthers[$pId] ?? 0.0);
+            $stockAvailable = max(0.0, round($onHand - $heldElsewhere, 6));
             $needed = (float) $item['quantity'];
             $uom = $product?->unit_of_measure ?: ($item['product']->unit_of_measure ?? 'units');
 
@@ -370,11 +689,17 @@ class InventoryService
             }
 
             $currentStock = (float) $product->stock_quantity;
+            $reservedMap = self::getReservedQuantities(
+                [(int) $pId],
+                $order->quotation_id ? (int) $order->quotation_id : null
+            );
+            $heldElsewhere = (float) ($reservedMap[(int) $pId] ?? 0.0);
+            $availableForOrder = max(0.0, round($currentStock - $heldElsewhere, 6));
             $uom = $product->unit_of_measure ?: 'units';
 
-            if ($currentStock + 1e-6 < $needed) {
+            if ($availableForOrder + 1e-6 < $needed) {
                 $req = rtrim(rtrim(number_format($needed, 4, '.', ''), '0'), '.');
-                $avail = rtrim(rtrim(number_format($currentStock, 4, '.', ''), '0'), '.');
+                $avail = rtrim(rtrim(number_format($availableForOrder, 4, '.', ''), '0'), '.');
                 throw new \Exception("Insufficient stock for {$product->name} (Required: {$req} {$uom}, Available: {$avail} {$uom}).");
             }
 
@@ -400,6 +725,10 @@ class InventoryService
 
         $order->inventory_deducted_at = now();
         $order->save();
+
+        if ($order->quotation) {
+            self::consumeQuotationReservations($order->quotation, $order);
+        }
 
         if (! empty($lowStockAlerts)) {
             try {
@@ -516,23 +845,20 @@ class InventoryService
             ];
         }
 
-        $virtualOrder = new Order([
-            'quotation_id' => $quotation->quotation_id,
-            'total_amount' => $quotation->total_amount,
-            'status'       => 'approved',
-        ]);
-        $virtualOrder->setRelation('quotation', $quotation);
-        $virtualOrder->setRelation('items', collect());
-
-        $requiredMaterials = self::calculateRequiredMaterials($virtualOrder);
+        $requiredMaterials = self::calculateRequiredMaterialsForQuotation($quotation);
+        $reservedByOthers = self::getReservedQuantities(
+            array_map('intval', array_keys($requiredMaterials)),
+            (int) $quotation->quotation_id
+        );
         $shortages = [];
 
-        foreach ($requiredMaterials as $item) {
+        foreach ($requiredMaterials as $pId => $item) {
             /** @var Product $product */
             $product = $item['product'];
             $needed = round((float) $item['quantity'], 4);
-            $available = round((float) $product->stock_quantity, 4);
-            if ($available < $needed) {
+            $heldElsewhere = (float) ($reservedByOthers[(int) $pId] ?? 0.0);
+            $available = max(0.0, round((float) $product->stock_quantity - $heldElsewhere, 4));
+            if ($available + 1e-6 < $needed) {
                 $shortages[] = [
                     'sku'       => $product->sku ?? $product->name,
                     'name'      => $product->name,

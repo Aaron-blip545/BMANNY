@@ -24,12 +24,14 @@ import {
     ClipboardList,
     Eye,
     FileText,
+    Lock,
     Mail,
     MapPin,
     Package,
     Sparkles,
     User,
     X,
+    Zap,
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 
@@ -393,6 +395,7 @@ export function buildAutoItemDetails(inq?: PendingInquiry | null, catalog: Packa
             '',
             'Commercial Terms & Conditions:',
             '• Deducted from client stored packaging balance (valid for 2 years from initial order).',
+            '• Ingredient Hold: Required raw materials are reserved for 48 hours; subject to stock availability thereafter until Valid Until.',
             '• Payment by bank transfer; payment instructions will be provided by Sales.',
             '• Freight: FOB CDO | VAT: Exclusive',
         ].join('\n');
@@ -420,6 +423,7 @@ export function buildAutoItemDetails(inq?: PendingInquiry | null, catalog: Packa
             '',
             'Commercial Terms & Conditions:',
             '• Remaining replenished pouches will be stored for up to 2 years.',
+            '• Ingredient Hold: Required raw materials are reserved for 48 hours; subject to stock availability thereafter until Valid Until.',
             '• Payment by bank transfer; payment instructions will be provided by Sales.',
             '• Freight: FOB CDO | VAT: Exclusive',
         ].join('\n');
@@ -468,6 +472,7 @@ export function buildAutoItemDetails(inq?: PendingInquiry | null, catalog: Packa
             'Commercial Terms & Conditions:',
             `• ${packageItem.payment_terms}`,
             packageItem.package_notes ? `• ${packageItem.package_notes}` : null,
+            '• Ingredient Hold: Required raw materials are reserved for 48 hours; subject to stock availability thereafter until Valid Until.',
             '• Payment by bank transfer; payment instructions will be provided by Sales.',
             '• Freight: FOB CDO | VAT: Exclusive',
         ].filter((line) => line !== null).join('\n');
@@ -479,6 +484,7 @@ export function buildAutoItemDetails(inq?: PendingInquiry | null, catalog: Packa
             '• Quantity: 100 units',
             '• Terms: 50% Downpayment before production, 50% balance before shipment',
             '• Accepted Payment Methods: GCash or Bank Transfer (BDO)',
+            '• Ingredient Hold: Required raw materials are reserved for 48 hours; subject to stock availability thereafter until Valid Until.',
             '• Order Lead Time: 10-15 business days upon proof of downpayment',
             '• Freight: FOB CDO | VAT: Exclusive',
         ].join('\n');
@@ -511,6 +517,7 @@ export function buildAutoItemDetails(inq?: PendingInquiry | null, catalog: Packa
         'Commercial Terms & Conditions:',
         '• 50% Downpayment before production, 50% balance before shipment',
         '• Accepted Payment Methods: GCash or Bank Transfer (BDO)',
+        '• Ingredient Hold: Required raw materials are reserved for 48 hours; subject to stock availability thereafter until Valid Until.',
         '• Order Lead Time: 10-15 business days upon proof of downpayment',
         '• Freight: FOB CDO | VAT: Exclusive',
     ].join('\n');
@@ -539,6 +546,9 @@ export default function QuotationCreate({ pendingInquiries, selectedInquiryId, p
         balance_payment_amount: initialMilestones.balance,
         valid_until: defaultValidUntil,
         item_details: initialDetails,
+        is_rush: false,
+        rush_fee: 0,
+        hold_stock: true,
     });
 
     const [validUntilOpen, setValidUntilOpen] = useState(false);
@@ -580,6 +590,38 @@ export default function QuotationCreate({ pendingInquiries, selectedInquiryId, p
     const activeMilestones = calculateInquiryMilestones(selected, packageCatalog, data.total_amount);
     const initialMilestoneLabel = activeMilestones.initialLabel;
     const balanceMilestoneLabel = activeMilestones.balanceLabel;
+
+    function handleToggleRush(nextRush: boolean) {
+        const currentNum = Number(data.total_amount) || 0;
+        let baseAmount = currentNum;
+        if (data.is_rush && data.rush_fee) {
+            baseAmount = Math.max(0, currentNum - Number(data.rush_fee));
+        }
+
+        let newTotal = baseAmount;
+        let fee = 0;
+        if (nextRush) {
+            fee = Math.round(baseAmount * 0.20 * 100) / 100;
+            newTotal = baseAmount + fee;
+        }
+
+        const formattedTotal = newTotal > 0 ? newTotal.toFixed(2) : data.total_amount;
+        const milestones = calculateInquiryMilestones(selected, packageCatalog, formattedTotal);
+
+        const d = new Date();
+        d.setDate(d.getDate() + (nextRush ? 3 : 7));
+        const newValidUntil = format(d, 'yyyy-MM-dd');
+
+        setData((prev) => ({
+            ...prev,
+            is_rush: nextRush,
+            rush_fee: fee,
+            total_amount: formattedTotal,
+            initial_payment_amount: milestones.initial,
+            balance_payment_amount: milestones.balance,
+            valid_until: newValidUntil,
+        }));
+    }
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
@@ -680,8 +722,8 @@ export default function QuotationCreate({ pendingInquiries, selectedInquiryId, p
                                     {data.total_amount !== '' && (
                                         <span
                                             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${isTotalAccepted
-                                                    ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-700/10 dark:bg-emerald-950/40 dark:text-emerald-300'
-                                                    : 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-700/10 dark:bg-rose-950/40 dark:text-rose-300'
+                                                ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-700/10 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                                : 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-700/10 dark:bg-rose-950/40 dark:text-rose-300'
                                                 }`}
                                         >
                                             {isTotalAccepted ? <Check className="size-3" /> : <X className="size-3" />}
@@ -691,6 +733,107 @@ export default function QuotationCreate({ pendingInquiries, selectedInquiryId, p
                                 </div>
 
                                 <div className="space-y-4 pt-1">
+                                    {/* Rush Order Toggle */}
+                                    <div className={cn(
+                                        "rounded-xl border p-4 transition-colors",
+                                        data.is_rush
+                                            ? "border-rose-300 bg-rose-50/70 dark:border-rose-800/60 dark:bg-rose-950/20"
+                                            : "border-border/70 bg-muted/20"
+                                    )}>
+                                        <div className="flex items-center justify-between gap-3">
+                                            <div className="space-y-0.5">
+                                                <div className="flex items-center gap-2">
+                                                    <Zap className={cn("size-4", data.is_rush ? "text-rose-600 dark:text-rose-400" : "text-muted-foreground")} />
+                                                    <span className="text-sm font-bold text-foreground">Expedited Rush Order</span>
+                                                    {data.is_rush ? (
+                                                        <span className="inline-flex items-center rounded-full bg-rose-200/80 px-2 py-0.5 text-[10px] font-black uppercase text-rose-800 dark:bg-rose-900/60 dark:text-rose-200">
+                                                            +20% Surcharge
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-[11px] text-muted-foreground">Standard timeline (14 days)</span>
+                                                    )}
+                                                </div>
+                                                <p className="text-xs text-muted-foreground">
+                                                    Fast-tracks batch scheduling to 3–5 days with priority night &amp; weekend shifts.
+                                                </p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-checked={data.is_rush}
+                                                onClick={() => handleToggleRush(!data.is_rush)}
+                                                className={cn(
+                                                    'relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-rose-500 focus:ring-offset-2',
+                                                    data.is_rush ? 'bg-rose-600' : 'bg-muted-foreground/30'
+                                                )}
+                                            >
+                                                <span
+                                                    className={cn(
+                                                        'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                                                        data.is_rush ? 'translate-x-5' : 'translate-x-0'
+                                                    )}
+                                                />
+                                            </button>
+                                        </div>
+                                        {data.is_rush && Number(data.rush_fee) > 0 && (
+                                            <div className="mt-3 flex items-center justify-between border-t border-rose-200/60 pt-2.5 text-xs dark:border-rose-900/40">
+                                                <span className="font-medium text-rose-900/80 dark:text-rose-300">Rush surcharge automatically included:</span>
+                                                <span className="font-bold text-rose-700 dark:text-rose-300">
+                                                    +₱{Number(data.rush_fee).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                </span>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* 48-Hour Ingredient Hold Toggle */}
+                                    <div className={cn(
+                                        "rounded-xl border p-4 transition-colors",
+                                        data.hold_stock
+                                            ? "border-amber-300 bg-amber-50/70 dark:border-amber-800/60 dark:bg-amber-950/20"
+                                            : "border-border/70 bg-muted/20"
+                                    )}>
+                                        <div className="flex items-center justify-between gap-3">
+                                            <div className="space-y-0.5">
+                                                <div className="flex items-center gap-2">
+                                                    <Lock className={cn("size-4", data.hold_stock ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")} />
+                                                    <span className="text-sm font-bold text-foreground">48-Hour Ingredient Hold</span>
+                                                    {data.hold_stock ? (
+                                                        <span className="inline-flex items-center rounded-full bg-amber-200/80 px-2 py-0.5 text-[10px] font-black uppercase text-amber-900 dark:bg-amber-900/60 dark:text-amber-200">
+                                                            Auto-Lock 48h
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-[11px] text-muted-foreground">Estimate only (no stock locked)</span>
+                                                    )}
+                                                </div>
+                                                <p className="text-xs text-muted-foreground">
+                                                    Temporarily locks this quote&apos;s recipe ingredients for 48 hours so another order can&apos;t take them. Releases automatically if unpaid.
+                                                </p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-checked={data.hold_stock}
+                                                onClick={() => setData('hold_stock', !data.hold_stock)}
+                                                className={cn(
+                                                    'relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2',
+                                                    data.hold_stock ? 'bg-amber-500' : 'bg-muted-foreground/30'
+                                                )}
+                                            >
+                                                <span
+                                                    className={cn(
+                                                        'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                                                        data.hold_stock ? 'translate-x-5' : 'translate-x-0'
+                                                    )}
+                                                />
+                                            </button>
+                                        </div>
+                                        {errors.hold_stock && (
+                                            <p className="mt-2.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300">
+                                                {errors.hold_stock}
+                                            </p>
+                                        )}
+                                    </div>
+
                                     <div>
                                         <label htmlFor="total_amount" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-muted-foreground">
                                             Total Amount (₱) <span className="text-destructive">*</span>
@@ -835,6 +978,11 @@ export default function QuotationCreate({ pendingInquiries, selectedInquiryId, p
                                         {errors.valid_until && (
                                             <p className="mt-1 text-xs text-destructive">{errors.valid_until}</p>
                                         )}
+                                        <p className="mt-1.5 text-[11px] text-muted-foreground">
+                                            {data.hold_stock
+                                                ? 'Price quote expiry. Ingredients stay locked for the first 48 hours; after that, stock is first-come, first-served until this date.'
+                                                : 'Price quote expiry. No ingredients are locked until payment is submitted.'}
+                                        </p>
                                     </div>
 
                                     <div>

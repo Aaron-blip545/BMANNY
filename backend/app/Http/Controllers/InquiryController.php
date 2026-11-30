@@ -80,6 +80,9 @@ class InquiryController extends Controller
 
             DB::commit();
 
+            // Automated customer email confirmation
+            \App\Services\CustomerEmailNotificationService::sendInquirySent($inquiry);
+
             // Notify sales agents and admin about the new inquiry
             $clientName = $request->user()->businessClient?->business_name ?? $request->user()->full_name;
             NotificationService::sendToRoles(
@@ -232,11 +235,14 @@ class InquiryController extends Controller
             return response()->json([]);
         }
 
+        \App\Services\InventoryService::releaseExpiredReservations();
+
         // Compute a per-client sequential number using a window function so
         // the customer always sees Inquiry #1, #2, #3 — not the global IDs
         // (which include every other customer's inquiries in the sequence).
         $inquiries = Inquiry::with([
             'customizations',
+            'packagingBalance',
             'quotation.order',
             'productRequestReview.suggestedVariant.productType',
             'productRequestReview.suggestedPackaging',
@@ -252,6 +258,14 @@ class InquiryController extends Controller
                     if (preg_match('/Brand:\s*([^|]+)/i', $firstCust->client_notes, $matches)) {
                         $brandName = trim($matches[1]);
                     }
+                }
+
+                $quotation = $inquiry->quotation;
+                $quotationStockAvailable = true;
+                if ($quotation && $quotation->status === 'sent' && ! $quotation->payment_submitted_at && ! $quotation->is_expired) {
+                    $quotation->setRelation('inquiry', $inquiry);
+                    $stockCheck = \App\Services\InventoryService::checkQuotationStockForPayment($quotation, false);
+                    $quotationStockAvailable = $stockCheck['available'];
                 }
 
                 return [
@@ -289,6 +303,9 @@ class InquiryController extends Controller
                     'quotation_status'     => $inquiry->quotation?->status,
                     'quotation_item_details' => $inquiry->quotation?->item_details,
                     'quotation_valid_until' => $inquiry->quotation?->valid_until,
+                    'quotation_stock_reserved_until' => $inquiry->quotation?->stock_reserved_until?->toIso8601String(),
+                    'quotation_reservation_status'   => $inquiry->quotation?->reservation_status,
+                    'quotation_stock_available'      => $quotationStockAvailable,
                     'quotation_payment_method' => $inquiry->quotation?->payment_method,
                     'quotation_created_at' => $inquiry->quotation?->created_at,
                     'product_specification'=> $inquiry->quotation?->product_specification,

@@ -63,6 +63,14 @@ class Product extends Model
     }
 
     /**
+     * Active & historical quotation holds on this raw material.
+     */
+    public function inventoryReservations()
+    {
+        return $this->hasMany(InventoryReservation::class, 'product_id', 'product_id');
+    }
+
+    /**
      * Determine stock alert status
      */
     public function getStockStatusAttribute(): string

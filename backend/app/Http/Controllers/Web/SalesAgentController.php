@@ -155,6 +155,11 @@ class SalesAgentController extends Controller
         if (in_array($targetStatus, ['cancelled', 'lost'], true)) {
             if ($inquiry->quotation && $inquiry->quotation->status === 'sent') {
                 $inquiry->quotation->update(['status' => 'rejected']);
+                \App\Services\InventoryService::releaseQuotationReservations(
+                    $inquiry->quotation,
+                    'released',
+                    "Inquiry marked {$targetStatus}"
+                );
             }
             if ($inquiry->client_id) {
                 \App\Services\ClientRiskService::evaluateClient((int) $inquiry->client_id);
@@ -311,6 +316,9 @@ class SalesAgentController extends Controller
             'balance_payment_amount' => 'nullable|numeric|min:0',
             'valid_until'            => 'nullable|date|after_or_equal:today',
             'item_details'           => 'nullable|string',
+            'is_rush'                => 'nullable|boolean',
+            'rush_fee'               => 'nullable|numeric|min:0',
+            'hold_stock'             => 'nullable|boolean',
         ]);
 
         $inquiry = Inquiry::with(['client.user', 'customizations', 'packagingBalance', 'productRequestReview'])->findOrFail($validated['inquiry_id']);
@@ -364,39 +372,68 @@ class SalesAgentController extends Controller
             ]);
         }
 
-        $quotation = Quotation::create([
-            'inquiry_id'             => $validated['inquiry_id'],
-            'total_amount'           => $totalAmount,
-            'initial_payment_amount' => $initialAmount,
-            'balance_payment_amount' => $balanceAmount,
-            'valid_until'            => $validated['valid_until'] ?? now()->addDays(7)->toDateString(),
-            'item_details'           => $validated['item_details'] ?? null,
-            'product_specification'  => QuotationSpecificationService::forInquiry($inquiry),
-            'status'                 => 'sent',
-        ]);
+        $isRush = $request->boolean('is_rush');
+        $rushFee = $isRush ? round((float) ($request->input('rush_fee') ?: 0), 2) : 0.0;
+        $holdStock = $request->has('hold_stock') ? $request->boolean('hold_stock') : true;
+        $spec = QuotationSpecificationService::forInquiry($inquiry);
+        $spec['is_rush'] = $isRush;
+        $spec['rush_fee'] = $rushFee;
 
-        // Mark the lead as quotation sent once the client can review it.
-        if ($inquiry) {
-            $prevStatus = $inquiry->status;
-            $inquiry->update(['status' => 'quotation_sent']);
-            $inquiry->recordStatusChange($prevStatus, 'quotation_sent', 'Quotation Prepared', "Quotation #{$quotation->quotation_id} sent (₱" . number_format($quotation->total_amount, 2) . ").", $request->user('web')?->user_id);
+        $quotation = null;
+        $holdResult = ['reserved' => false, 'items' => [], 'expires_at' => null];
 
-            if ($inquiry->client && $inquiry->client->user) {
-                NotificationService::send(
-                    $inquiry->client->user->user_id,
-                    'quotation',
-                    'New Quotation Received',
-                    "A quotation of ₱" . number_format($quotation->total_amount, 2) . " has been prepared for your inquiry.",
-                    [
-                        'quotation_id' => $quotation->quotation_id,
-                        'inquiry_id'   => $inquiry->inquiry_id,
-                    ]
-                );
-            }
+        try {
+            DB::transaction(function () use ($validated, $totalAmount, $initialAmount, $balanceAmount, $isRush, $rushFee, $holdStock, $spec, $inquiry, $request, &$quotation, &$holdResult) {
+                $quotation = Quotation::create([
+                    'inquiry_id'             => $validated['inquiry_id'],
+                    'total_amount'           => $totalAmount,
+                    'initial_payment_amount' => $initialAmount,
+                    'balance_payment_amount' => $balanceAmount,
+                    'is_rush'                => $isRush,
+                    'rush_fee'               => $rushFee,
+                    'valid_until'            => $validated['valid_until'] ?? ($isRush ? now()->addDays(3)->toDateString() : now()->addDays(7)->toDateString()),
+                    'item_details'           => $validated['item_details'] ?? null,
+                    'product_specification'  => $spec,
+                    'status'                 => 'sent',
+                ]);
+
+                if ($holdStock) {
+                    $holdResult = \App\Services\InventoryService::reserveForQuotation($quotation, 48);
+                }
+
+                // Mark the lead as quotation sent once the client can review it.
+                if ($inquiry) {
+                    $prevStatus = $inquiry->status;
+                    $inquiry->update(['status' => 'quotation_sent']);
+                    $inquiry->recordStatusChange($prevStatus, 'quotation_sent', 'Quotation Prepared', "Quotation #{$quotation->quotation_id} sent (₱" . number_format($quotation->total_amount, 2) . ").", $request->user('web')?->user_id);
+                }
+            });
+        } catch (\Throwable $e) {
+            return back()
+                ->withInput()
+                ->with('error', $e->getMessage())
+                ->withErrors(['hold_stock' => $e->getMessage()]);
         }
 
+        if ($inquiry && $inquiry->client && $inquiry->client->user && $quotation) {
+            NotificationService::send(
+                $inquiry->client->user->user_id,
+                'quotation',
+                'New Quotation Received',
+                "A quotation of ₱" . number_format($quotation->total_amount, 2) . " has been prepared for your inquiry.",
+                [
+                    'quotation_id' => $quotation->quotation_id,
+                    'inquiry_id'   => $inquiry->inquiry_id,
+                ]
+            );
+        }
+
+        $holdNote = $holdResult['reserved']
+            ? ' Required ingredients are held for 48 hours.'
+            : '';
+
         return redirect()->route('inquiries.index')
-            ->with('success', 'Quotation sent to client.');
+            ->with('success', 'Quotation sent to client.' . $holdNote);
     }
 
     /**
@@ -413,6 +450,7 @@ class SalesAgentController extends Controller
             'inquiry.packagingBalance',
             'inquiry.productRequestReview.suggestedVariant.productType',
             'order',
+            'inventoryReservations.product',
         ])
             ->orderByDesc('created_at')
             ->get()
@@ -435,6 +473,10 @@ class SalesAgentController extends Controller
         }
 
         $order->update(['balance_payment_verified_at' => now()]);
+
+        // Automated customer email for balance payment confirmation
+        \App\Services\CustomerEmailNotificationService::sendPaymentReceived($order, 'balance', (float) ($order->balance_payment_amount ?? 0));
+
         if ($order->client?->user) {
             NotificationService::send($order->client->user->user_id, 'payment', 'Balance Payment Verified', "Your balance for Order #{$order->order_id} was verified. Your order is cleared for pickup or dispatch.", ['order_id' => $order->order_id]);
         }
@@ -453,6 +495,7 @@ class SalesAgentController extends Controller
         if ($quotation->is_expired) {
             if ($quotation->status === 'sent') {
                 $quotation->update(['status' => 'expired']);
+                \App\Services\InventoryService::releaseQuotationReservations($quotation, 'expired', 'Quotation expired');
             }
             return back()->withErrors(['status' => 'This quotation has expired and cannot be accepted.']);
         }
@@ -482,15 +525,19 @@ class SalesAgentController extends Controller
                     ? round((float) $quotation->balance_payment_amount, 2)
                     : round(max(0, $totalAmount - $initialAmount), 2);
 
+                $isRush = (bool) ($quotation->is_rush ?? ($quotation->product_specification['is_rush'] ?? false));
+
                 $order = Order::create([
-                    'client_id'    => $quotation->inquiry->client->client_id,
-                    'quotation_id' => $quotation->quotation_id,
-                    'total_amount' => $totalAmount,
-                    'initial_payment_amount' => $initialAmount,
+                    'client_id'                   => $quotation->inquiry->client->client_id,
+                    'quotation_id'                => $quotation->quotation_id,
+                    'total_amount'                => $totalAmount,
+                    'initial_payment_amount'      => $initialAmount,
                     'initial_payment_verified_at' => now(),
-                    'balance_payment_amount' => $balanceAmount,
+                    'balance_payment_amount'      => $balanceAmount,
                     'balance_payment_verified_at' => $balanceAmount <= 0 ? now() : null,
-                    'status'       => 'approved', // matches Figure 6.3's first order stage
+                    'priority'                    => $isRush ? 'rush' : 'normal',
+                    'estimated_completion_date'   => $isRush ? now()->addDays(4)->toDateString() : now()->addDays(14)->toDateString(),
+                    'status'                      => 'approved', // matches Figure 6.3's first order stage
                 ]);
 
                 // Automatically deduct raw-material stock based on the product's BOM upon payment confirmation
@@ -542,6 +589,11 @@ class SalesAgentController extends Controller
             return back()
                 ->with('error', $e->getMessage())
                 ->withErrors(['inventory' => $e->getMessage()]);
+        }
+
+        // Automated customer email notification (consolidated into 1 email to prevent spam)
+        if ($order) {
+            \App\Services\CustomerEmailNotificationService::sendOrderConfirmedAndApproved($order, (float) ($order->initial_payment_amount ?? 0));
         }
 
         // Notify client that payment was accepted and order created
@@ -597,6 +649,8 @@ class SalesAgentController extends Controller
             'payment_submitted_at' => null,
         ]);
 
+        \App\Services\InventoryService::releaseExpiredReservations();
+
         // Notify client that payment proof was rejected
         if ($quotation->inquiry?->client?->user) {
             NotificationService::send(
@@ -613,5 +667,63 @@ class SalesAgentController extends Controller
 
         return redirect()->route('quotations.index')
             ->with('success', 'Payment rejected. The client can resubmit proof of payment.');
+    }
+
+    /**
+     * Manually release an active 48-hour ingredient hold back to available inventory.
+     */
+    public function releaseQuotationHold($id)
+    {
+        $quotation = Quotation::findOrFail($id);
+
+        if ($quotation->status !== 'sent') {
+            return back()->withErrors(['status' => 'Only sent quotations can have their ingredient hold released.']);
+        }
+
+        $released = \App\Services\InventoryService::releaseQuotationReservations(
+            $quotation,
+            'released',
+            'Manually released by ' . (auth('web')->user()?->full_name ?? 'Staff')
+        );
+
+        if ($released === 0 && $quotation->reservation_status !== 'held') {
+            return redirect()->route('quotations.index')
+                ->with('success', "Quotation #{$quotation->quotation_id} has no active ingredient hold.");
+        }
+
+        return redirect()->route('quotations.index')
+            ->with('success', "Ingredient hold released for Quotation #{$quotation->quotation_id}. Stock is back in the available pool.");
+    }
+
+    /**
+     * Place or renew a 48-hour ingredient hold for a sent, non-expired quotation.
+     */
+    public function reserveQuotationHold($id)
+    {
+        $quotation = Quotation::with([
+            'inquiry.customizations',
+            'inquiry.packagingBalance',
+            'inquiry.productRequestReview.suggestedVariant.productType',
+        ])->findOrFail($id);
+
+        if ($quotation->status !== 'sent' || $quotation->is_expired) {
+            return back()->withErrors(['status' => 'Only active sent quotations can hold ingredients.']);
+        }
+
+        try {
+            $result = \App\Services\InventoryService::reserveForQuotation($quotation, 48);
+        } catch (\Throwable $e) {
+            return back()
+                ->with('error', $e->getMessage())
+                ->withErrors(['inventory' => $e->getMessage()]);
+        }
+
+        if (! $result['reserved']) {
+            return redirect()->route('quotations.index')
+                ->with('success', "Quotation #{$quotation->quotation_id} has no BOM raw materials linked to hold.");
+        }
+
+        return redirect()->route('quotations.index')
+            ->with('success', "Ingredients held for 48 hours for Quotation #{$quotation->quotation_id}.");
     }
 }

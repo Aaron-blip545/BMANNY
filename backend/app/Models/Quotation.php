@@ -21,7 +21,11 @@ class Quotation extends Model
         'item_details',
         'product_specification',
         'status',
+        'is_rush',
+        'rush_fee',
         'valid_until',
+        'stock_reserved_until',
+        'reservation_status',
         'payment_method',
         'payment_proof_path',
         'payment_submitted_at',
@@ -31,7 +35,10 @@ class Quotation extends Model
     protected $casts = [
         'initial_payment_amount' => 'decimal:2',
         'balance_payment_amount' => 'decimal:2',
+        'is_rush'                => 'boolean',
+        'rush_fee'               => 'decimal:2',
         'valid_until'            => 'date:Y-m-d',
+        'stock_reserved_until'   => 'datetime',
         'payment_submitted_at'   => 'datetime',
         'product_specification'  => 'array',
     ];
@@ -49,6 +56,11 @@ class Quotation extends Model
     public function order()
     {
         return $this->hasOne(Order::class, 'quotation_id', 'quotation_id');
+    }
+
+    public function inventoryReservations()
+    {
+        return $this->hasMany(InventoryReservation::class, 'quotation_id', 'quotation_id');
     }
 
     public function getPaymentProofUrlAttribute(): ?string
@@ -79,6 +91,8 @@ class Quotation extends Model
      */
     public static function expireOverdue(): int
     {
+        \App\Services\InventoryService::releaseExpiredReservations();
+
         $overdue = static::with(['inquiry.client.user'])
             ->where('status', 'sent')
             ->whereNull('payment_submitted_at')
@@ -88,6 +102,7 @@ class Quotation extends Model
 
         foreach ($overdue as $quote) {
             $quote->update(['status' => 'expired']);
+            \App\Services\InventoryService::releaseQuotationReservations($quote, 'expired', 'Quotation expired');
             if ($quote->inquiry && ! in_array($quote->inquiry->status, ['converted', 'lost', 'cancelled'], true) && ! $quote->inquiry->cancelled_at) {
                 $prev = $quote->inquiry->status;
                 $expiryStr = $quote->valid_until->format('Y-m-d');

@@ -577,6 +577,17 @@ class OrderManagerController extends Controller
                 ->withErrors(['inventory' => $e->getMessage()]);
         }
 
+        // Automated customer email notifications
+        match ($targetStatus) {
+            'in_production'    => \App\Services\CustomerEmailNotificationService::sendInProduction($order, $remarkText),
+            'ready_for_pickup',
+            'for_delivery'     => \App\Services\CustomerEmailNotificationService::sendReadyForPickupOrDelivery($order, $remarkText),
+            'completed'        => \App\Services\CustomerEmailNotificationService::sendOrderCompleted($order, $remarkText),
+            'cancelled'        => \App\Services\CustomerEmailNotificationService::sendOrderCancelled($order, $remarkText),
+            'approved'         => \App\Services\CustomerEmailNotificationService::sendOrderApproved($order),
+            default            => null,
+        };
+
         // Notify client about order status change (with remarks/instructions)
         if ($order->client && $order->client->user) {
             $statusLabel = ucwords(str_replace('_', ' ', $order->status));

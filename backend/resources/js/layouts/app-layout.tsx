@@ -22,8 +22,6 @@ function RealtimePageSync() {
         if (inFlight.current) return;
         inFlight.current = true;
         router.reload({
-            preserveScroll: true,
-            preserveState: true,
             onFinish: () => {
                 inFlight.current = false;
             },

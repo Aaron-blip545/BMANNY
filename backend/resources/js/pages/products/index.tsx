@@ -34,6 +34,7 @@ import {
     ClipboardList,
     FlaskConical,
     Layers,
+    Lock,
     PackageSearch,
     Pencil,
     Plus,
@@ -54,6 +55,15 @@ interface Product {
     description: string | null;
     price: string | number;
     stock_quantity: number | string;
+    reserved_quantity?: number;
+    available_quantity?: number;
+    active_holds?: Array<{
+        quotation_id: number;
+        business_name: string;
+        quantity: number;
+        expires_at: string | null;
+        payment_sent: boolean;
+    }>;
     reorder_level?: number | string;
     max_stock_level?: number | string | null;
     unit_of_measure?: string;
@@ -199,6 +209,21 @@ export default function ProductsIndex({ products = [], categories = [], nextSku 
     const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
     const [activeProduct, setActiveProduct] = useState<Product | null>(null);
 
+    const form = useForm({
+        name: '',
+        batch_lot_number: '',
+        category_id: '' as string | number,
+        price: '',
+        stock_quantity: '',
+        reorder_level: '',
+        max_stock_level: '',
+        unit_of_measure: 'pcs',
+        expiration_date: '',
+        restock_lead_days: '7',
+        description: '',
+        product_image: '',
+    });
+
     const selectableCategories = useMemo(
         () => categories.filter((c) => c.name.trim().toLowerCase() !== 'packaging types'),
         [categories]
@@ -247,21 +272,6 @@ export default function ProductsIndex({ products = [], categories = [], nextSku 
         form.setData('unit_of_measure', nextUnit);
     };
 
-    const form = useForm({
-        name: '',
-        batch_lot_number: '',
-        category_id: '' as string | number,
-        price: '',
-        stock_quantity: '',
-        reorder_level: '',
-        max_stock_level: '',
-        unit_of_measure: 'pcs',
-        expiration_date: '',
-        restock_lead_days: '7',
-        description: '',
-        product_image: '',
-    });
-
     const metrics = useMemo(() => {
         let inStock = 0;
         let reorderNeeded = 0;
@@ -306,6 +316,7 @@ export default function ProductsIndex({ products = [], categories = [], nextSku 
                 if (statusFilter === 'out_of_stock' && s > 0) return false;
                 if (statusFilter === 'overstock' && !isOverstock) return false;
                 if (statusFilter === 'expiry_risk' && p.expiry_status !== 'expired' && p.expiry_status !== 'expiring_soon') return false;
+                if (statusFilter === 'on_hold' && (Number(p.reserved_quantity) || 0) <= 0) return false;
             }
             if (!term) return true;
             return (
@@ -612,6 +623,7 @@ export default function ProductsIndex({ products = [], categories = [], nextSku 
                                 <option value="reorder">Reorder Alert</option>
                                 <option value="out_of_stock">Out of Stock</option>
                                 <option value="overstock">Overstock</option>
+                                <option value="on_hold">Has 48h Hold</option>
                                 <option value="expiry_risk">Expiring / Expired</option>
                             </select>
                             <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -765,25 +777,49 @@ export default function ProductsIndex({ products = [], categories = [], nextSku 
                                                 <p className={`text-base font-bold font-mono ${stockNum <= 0 ? 'text-rose-600' : 'text-foreground'}`}>
                                                     {formatQuantity(product.stock_quantity, unit)}
                                                 </p>
+                                                {(Number(product.reserved_quantity) || 0) > 0 && (() => {
+                                                    const reservedNum = Number(product.reserved_quantity) || 0;
+                                                    const availNum = product.available_quantity !== undefined
+                                                        ? Number(product.available_quantity)
+                                                        : Math.max(0, stockNum - reservedNum);
+                                                    const holds = product.active_holds ?? [];
+                                                    const holdTooltip = holds
+                                                        .map((h) => `Quote #${h.quotation_id} (${h.business_name}): ${formatQuantity(h.quantity, unit)}${h.payment_sent ? ' [Payment Sent]' : ''}`)
+                                                        .join('\n');
+
+                                                    return (
+                                                        <div className="mt-1 space-y-0.5" title={holdTooltip}>
+                                                            <div className="inline-flex items-center gap-1 rounded-md bg-amber-100/90 px-2 py-0.5 text-[11px] font-bold text-amber-900 dark:bg-amber-500/20 dark:text-amber-300">
+                                                                <Lock className="size-3" />
+                                                                <span>
+                                                                    On Hold: {formatQuantity(reservedNum, unit)}
+                                                                    {holds.length > 0 ? ` (${holds.length} ${holds.length === 1 ? 'quote' : 'quotes'})` : ''}
+                                                                </span>
+                                                            </div>
+                                                            <p className={`text-xs font-mono font-semibold ${availNum <= 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                                                                Available: {formatQuantity(availNum, unit)}
+                                                            </p>
+                                                        </div>
+                                                    );
+                                                })()}
                                                 <p className="mt-0.5 text-xs text-muted-foreground">
                                                     {reorderNum > 0 ? `Reorder: ${formatQuantity(reorderNum, unit)}` : 'No reorder threshold'}
                                                     {maxStockNum > 0 ? ` · Max: ${formatQuantity(maxStockNum, unit)}` : ''}
                                                 </p>
                                                 {product.expiration_date && (
                                                     <p
-                                                        className={`mt-0.5 text-[11px] font-semibold ${
-                                                            product.expiry_status === 'expired'
-                                                                ? 'text-rose-600 dark:text-rose-400'
-                                                                : product.expiry_status === 'expiring_soon'
-                                                                  ? 'text-orange-600 dark:text-orange-400'
-                                                                  : 'text-muted-foreground'
-                                                        }`}
+                                                        className={`mt-0.5 text-[11px] font-semibold ${product.expiry_status === 'expired'
+                                                            ? 'text-rose-600 dark:text-rose-400'
+                                                            : product.expiry_status === 'expiring_soon'
+                                                                ? 'text-orange-600 dark:text-orange-400'
+                                                                : 'text-muted-foreground'
+                                                            }`}
                                                     >
                                                         {product.expiry_status === 'expired'
                                                             ? `Expired: ${product.expiration_date}`
                                                             : product.expiry_status === 'expiring_soon'
-                                                              ? `Expiring in ${product.days_until_expiry}d (${product.expiration_date})`
-                                                              : `Exp: ${product.expiration_date}`}
+                                                                ? `Expiring in ${product.days_until_expiry}d (${product.expiration_date})`
+                                                                : `Exp: ${product.expiration_date}`}
                                                     </p>
                                                 )}
                                             </td>

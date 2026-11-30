@@ -5,7 +5,7 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import AppLayout from '@/layouts/app-layout';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { CheckCircle2, ChevronDown, Clock, FileText, ImageIcon, Layers, Plus, Search, Send } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Clock, FileText, ImageIcon, Layers, Lock, Plus, Search, Send, Unlock, Zap } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 const breadcrumbs: BreadcrumbItem[] = [
@@ -36,14 +36,35 @@ interface Inquiry {
     customizations?: InquiryCustomization[];
 }
 
+interface InventoryReservationItem {
+    reservation_id: number;
+    product_id: number;
+    quantity: number | string;
+    status: 'active' | 'consumed' | 'released' | 'expired';
+    expires_at: string;
+    released_at?: string | null;
+    release_reason?: string | null;
+    product?: {
+        product_id: number;
+        name: string;
+        sku?: string;
+        unit_of_measure?: string;
+    } | null;
+}
+
 interface Quotation {
     quotation_id: number;
     status: 'sent' | 'accepted' | 'rejected' | 'expired';
     is_expired?: boolean;
+    is_rush?: boolean;
+    rush_fee?: string | number | null;
     total_amount: string | number;
     initial_payment_amount?: string | number | null;
     balance_payment_amount?: string | number | null;
     valid_until: string | null;
+    stock_reserved_until?: string | null;
+    reservation_status?: 'none' | 'held' | 'consumed' | 'released' | 'expired';
+    inventory_reservations?: InventoryReservationItem[];
     item_details: string | null;
     created_at: string;
     inquiry: Inquiry | null;
@@ -108,6 +129,18 @@ function formatCurrency(amount: string | number) {
         style: 'currency',
         currency: 'PHP',
     }).format(Number(amount));
+}
+
+function formatHoldRemaining(iso?: string | null, paymentSubmitted?: boolean): string {
+    if (paymentSubmitted) return 'Paused · Payment under review';
+    if (!iso) return '48h Hold Active';
+    const diffMs = new Date(iso).getTime() - Date.now();
+    if (diffMs <= 0) return 'Expiring soon';
+    const totalMins = Math.floor(diffMs / 60000);
+    const hours = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    if (hours >= 1) return `${hours}h ${mins}m left`;
+    return `${Math.max(1, mins)}m left`;
 }
 
 function parseClientNotes(raw?: string | null): Array<{ label: string; value: string }> | null {
@@ -198,6 +231,54 @@ export default function QuotationsPage({ quotations }: Props) {
         if (confirmed) {
             router.post(route('orders.verify-balance-payment', { id: orderId }), {}, { preserveScroll: true });
         }
+    }
+
+    async function handleReleaseHold(quotation: Quotation) {
+        const confirmed = await confirmModal({
+            title: `Release ingredient hold for Quote #${quotation.quotation_id}?`,
+            text: 'This immediately frees the locked ingredients back into available inventory for other orders.',
+            confirmButtonText: 'Release Hold',
+            cancelButtonText: 'Keep Hold',
+            isDestructive: true,
+            icon: 'warning',
+        });
+        if (!confirmed) return;
+
+        router.post(
+            route('quotations.release-hold', { id: quotation.quotation_id }),
+            {},
+            { preserveScroll: true },
+        );
+    }
+
+    async function handleReserveHold(quotation: Quotation) {
+        const confirmed = await confirmModal({
+            title: `Hold ingredients for 48 hours on Quote #${quotation.quotation_id}?`,
+            text: 'This locks the required recipe ingredients for 48 hours so another order cannot claim them.',
+            confirmButtonText: 'Hold for 48h',
+            cancelButtonText: 'Cancel',
+            icon: 'question',
+        });
+        if (!confirmed) return;
+
+        router.post(
+            route('quotations.reserve-hold', { id: quotation.quotation_id }),
+            {},
+            {
+                preserveScroll: true,
+                onError: (errs) => {
+                    const msg = errs?.inventory || errs?.status || Object.values(errs ?? {})[0] || 'Unable to hold ingredients.';
+                    confirmModal({
+                        title: 'Cannot Hold Ingredients',
+                        text: String(msg),
+                        confirmButtonText: 'OK',
+                        cancelButtonText: '',
+                        isDestructive: true,
+                        icon: 'error',
+                    });
+                },
+            },
+        );
     }
 
     const sent = quotations.filter((q) => q.status === 'sent' && !q.payment_submitted_at).length;
@@ -417,18 +498,37 @@ export default function QuotationsPage({ quotations }: Props) {
 
                                             {/* Status */}
                                             <td className="border-y border-border/70 p-5 align-middle">
-                                                <span
-                                                    className={`inline-flex items-center rounded-full px-4 py-1.5 text-sm font-bold sm:text-base capitalize ${STATUS_COLORS[quotation.status] ?? 'bg-muted text-muted-foreground'}`}
-                                                >
-                                                    {quotation.status}
-                                                </span>
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <span
+                                                        className={`inline-flex items-center rounded-full px-4 py-1.5 text-sm font-bold sm:text-base capitalize ${STATUS_COLORS[quotation.status] ?? 'bg-muted text-muted-foreground'}`}
+                                                    >
+                                                        {quotation.status}
+                                                    </span>
+                                                    {quotation.is_rush && (
+                                                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-1 text-xs font-black uppercase tracking-wider text-white shadow-sm animate-pulse">
+                                                            <Zap className="size-3 fill-white" />
+                                                            RUSH
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                {quotation.status === 'sent' && quotation.reservation_status === 'held' && (
+                                                    <div className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900 dark:bg-amber-500/20 dark:text-amber-300">
+                                                        <Lock className="size-3" />
+                                                        <span>Stock Held · {formatHoldRemaining(quotation.stock_reserved_until, paymentSubmitted)}</span>
+                                                    </div>
+                                                )}
+                                                {quotation.status === 'sent' && (quotation.reservation_status === 'expired' || quotation.reservation_status === 'released') && (
+                                                    <div className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                                                        <Unlock className="size-3" />
+                                                        <span>{quotation.reservation_status === 'expired' ? '48h Hold Expired' : 'Hold Released'}</span>
+                                                    </div>
+                                                )}
                                                 {quotation.valid_until && (
                                                     <p
-                                                        className={`mt-1 text-[11px] font-mono ${
-                                                            quotation.is_expired || quotation.status === 'expired'
-                                                                ? 'font-bold text-rose-600 dark:text-rose-400'
-                                                                : 'text-muted-foreground'
-                                                        }`}
+                                                        className={`mt-1 text-[11px] font-mono ${quotation.is_expired || quotation.status === 'expired'
+                                                            ? 'font-bold text-rose-600 dark:text-rose-400'
+                                                            : 'text-muted-foreground'
+                                                            }`}
                                                     >
                                                         {quotation.is_expired || quotation.status === 'expired' ? 'Expired: ' : 'Valid until: '}
                                                         {formatDate(quotation.valid_until)}
@@ -546,9 +646,34 @@ export default function QuotationsPage({ quotations }: Props) {
                                                         </div>
                                                     </div>
                                                 ) : quotation.status === 'sent' ? (
-                                                    <span className="text-sm text-muted-foreground font-medium">
-                                                        Waiting for client
-                                                    </span>
+                                                    <div className="flex flex-col items-start gap-1.5">
+                                                        <span className="text-sm text-muted-foreground font-medium">
+                                                            Waiting for client
+                                                        </span>
+                                                        {quotation.reservation_status === 'held' ? (
+                                                            <Button
+                                                                type="button"
+                                                                variant="outline"
+                                                                size="sm"
+                                                                className="h-7 rounded-md border-amber-300 px-2.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-300 dark:hover:bg-amber-950/40"
+                                                                onClick={() => handleReleaseHold(quotation)}
+                                                            >
+                                                                <Unlock className="mr-1 h-3 w-3" />
+                                                                Release Hold
+                                                            </Button>
+                                                        ) : !quotation.is_expired ? (
+                                                            <Button
+                                                                type="button"
+                                                                variant="outline"
+                                                                size="sm"
+                                                                className="h-7 rounded-md border-border/80 px-2.5 text-[11px] font-semibold text-foreground hover:bg-muted"
+                                                                onClick={() => handleReserveHold(quotation)}
+                                                            >
+                                                                <Lock className="mr-1 h-3 w-3" />
+                                                                Hold Stock (48h)
+                                                            </Button>
+                                                        ) : null}
+                                                    </div>
                                                 ) : quotation.order?.status === 'ready_for_pickup' && quotation.order.balance_payment_submitted_at && !quotation.order.balance_payment_verified_at ? (
                                                     <div className="flex flex-col items-start gap-1.5">
                                                         {quotation.order.balance_payment_proof_url && (
@@ -674,11 +799,19 @@ export default function QuotationsPage({ quotations }: Props) {
                                     <span className="font-mono text-xs font-bold uppercase tracking-wider text-primary">
                                         Quotation #{viewingQuotation.quotation_id}
                                     </span>
-                                    <span
-                                        className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold capitalize ${STATUS_COLORS[viewingQuotation.status] ?? 'bg-muted text-muted-foreground'}`}
-                                    >
-                                        {viewingQuotation.status}
-                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                        {viewingQuotation.is_rush && (
+                                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-black uppercase text-white shadow-sm animate-pulse">
+                                                <Zap className="size-2.5 fill-white" />
+                                                RUSH (+20%)
+                                            </span>
+                                        )}
+                                        <span
+                                            className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold capitalize ${STATUS_COLORS[viewingQuotation.status] ?? 'bg-muted text-muted-foreground'}`}
+                                        >
+                                            {viewingQuotation.status}
+                                        </span>
+                                    </div>
                                 </div>
                                 <SheetTitle className="text-xl font-black uppercase tracking-tight text-foreground">
                                     QUOTED PRODUCTION SPECIFICATIONS
@@ -735,6 +868,54 @@ export default function QuotationsPage({ quotations }: Props) {
                                     </div>
                                 </div>
                             </div>
+
+                            {viewingQuotation.inventory_reservations && viewingQuotation.inventory_reservations.length > 0 && (() => {
+                                const activeHolds = viewingQuotation.inventory_reservations!.filter((r) => r.status === 'active');
+                                const displayRows = activeHolds.length > 0 ? activeHolds : viewingQuotation.inventory_reservations!;
+                                const isHeld = viewingQuotation.reservation_status === 'held' && activeHolds.length > 0;
+
+                                return (
+                                    <div className={`rounded-xl border p-4 space-y-2.5 shadow-xs ${
+                                        isHeld
+                                            ? 'border-amber-300/80 bg-amber-50/50 dark:border-amber-800/60 dark:bg-amber-950/20'
+                                            : 'border-border/70 bg-card'
+                                    }`}>
+                                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+                                            <div className="flex items-center gap-2">
+                                                {isHeld ? <Lock className="size-4 text-amber-600 dark:text-amber-400" /> : <Unlock className="size-4 text-muted-foreground" />}
+                                                <h3 className="text-sm font-bold text-foreground">
+                                                    {isHeld ? '48-Hour Ingredient Hold (Active)' : `Ingredient Hold (${viewingQuotation.reservation_status ?? 'History'})`}
+                                                </h3>
+                                            </div>
+                                            {isHeld && (
+                                                <span className="inline-flex items-center rounded-full bg-amber-200/80 px-2.5 py-0.5 text-[11px] font-bold text-amber-900 dark:bg-amber-900/60 dark:text-amber-200">
+                                                    {formatHoldRemaining(viewingQuotation.stock_reserved_until, !!viewingQuotation.payment_submitted_at)}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="divide-y divide-border/50 text-xs">
+                                            {displayRows.map((row) => (
+                                                <div key={row.reservation_id} className="flex items-center justify-between py-1.5">
+                                                    <div>
+                                                        <span className="font-semibold text-foreground">{row.product?.name ?? `Material #${row.product_id}`}</span>
+                                                        {row.product?.sku && (
+                                                            <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">({row.product.sku})</span>
+                                                        )}
+                                                    </div>
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="font-mono font-bold text-foreground">
+                                                            {parseFloat(Number(row.quantity).toFixed(4))} {row.product?.unit_of_measure ?? 'units'}
+                                                        </span>
+                                                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase text-muted-foreground">
+                                                            {row.status}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                );
+                            })()}
 
                             <div className="rounded-xl border border-border/70 bg-card p-4 space-y-2 shadow-xs">
                                 <div className="flex items-center gap-2 border-b border-border/60 pb-2.5">
