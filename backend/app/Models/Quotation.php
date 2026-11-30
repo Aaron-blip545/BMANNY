@@ -74,11 +74,12 @@ class Quotation extends Model
     }
 
     /**
-     * Mark any past-due unpaid 'sent' quotations as 'expired'.
+     * Mark any past-due unpaid 'sent' quotations as 'expired' and
+     * automatically cancel the parent inquiry with lost_reason = 'Quotation Expired'.
      */
     public static function expireOverdue(): int
     {
-        $overdue = static::with('inquiry')
+        $overdue = static::with(['inquiry.client.user'])
             ->where('status', 'sent')
             ->whereNull('payment_submitted_at')
             ->whereNotNull('valid_until')
@@ -87,18 +88,39 @@ class Quotation extends Model
 
         foreach ($overdue as $quote) {
             $quote->update(['status' => 'expired']);
-            if ($quote->inquiry && $quote->inquiry->status === 'quotation_sent') {
+            if ($quote->inquiry && ! in_array($quote->inquiry->status, ['converted', 'lost', 'cancelled'], true) && ! $quote->inquiry->cancelled_at) {
                 $prev = $quote->inquiry->status;
+                $expiryStr = $quote->valid_until->format('Y-m-d');
+                $remark = "Auto-cancelled: Quotation #{$quote->quotation_id} expired on {$expiryStr} without payment.";
+
                 $quote->inquiry->update([
-                    'status'         => 'follow_up',
-                    'status_remarks' => "Quotation #{$quote->quotation_id} expired on {$quote->valid_until->format('Y-m-d')}. Follow up or issue a revised quotation.",
+                    'status'              => 'cancelled',
+                    'cancelled_at'        => now(),
+                    'lost_reason'         => 'Quotation Expired',
+                    'cancellation_reason' => "Quotation #{$quote->quotation_id} expired past its validity date ({$expiryStr}).",
+                    'status_remarks'      => $remark,
                 ]);
                 $quote->inquiry->recordStatusChange(
                     $prev,
-                    'follow_up',
+                    'cancelled',
                     'Quotation Expired',
-                    "Quotation #{$quote->quotation_id} expired past its validity date ({$quote->valid_until->format('Y-m-d')})."
+                    $remark
                 );
+
+                if ($quote->inquiry->client && $quote->inquiry->client->user) {
+                    \App\Services\NotificationService::send(
+                        $quote->inquiry->client->user->user_id,
+                        'quotation',
+                        "Quotation #{$quote->quotation_id} Expired",
+                        "Your quotation expired on {$expiryStr} and Inquiry #{$quote->inquiry->inquiry_id} was automatically cancelled. Submit a new inquiry or contact Sales anytime to request a fresh quote.",
+                        [
+                            'inquiry_id'   => $quote->inquiry->inquiry_id,
+                            'quotation_id' => $quote->quotation_id,
+                            'status'       => 'expired',
+                        ]
+                    );
+                }
+
                 if ($quote->inquiry->client_id) {
                     \App\Services\ClientRiskService::evaluateClient((int) $quote->inquiry->client_id);
                 }

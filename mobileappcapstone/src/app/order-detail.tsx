@@ -10,6 +10,7 @@ import { reorderFromOrder, submitOrderDesignUpdate } from '../services/api';
 interface Order {
   order_id?: number;
   status?: string;
+  status_remarks?: string | null;
   priority?: string;
   estimated_completion_date?: string | null;
   estimated_delivery_date?: string | null;
@@ -327,6 +328,15 @@ export default function OrderDetailScreen() {
           <DetailRow label="Balance Verified Date" value={balanceVerifiedDate} />
           <DetailRow label="Payment Terms" value={order.packageTerms} />
         </View>
+
+        {order.status_remarks ? (
+          <View style={[styles.section, { backgroundColor: colors.card, borderColor: '#2196F3' }]}>
+            <Text style={[styles.sectionTitle, { color: '#2196F3' }]}>Latest Order Remarks</Text>
+            <Text style={{ fontSize: 13.5, lineHeight: 20, color: colors.text }}>
+              {order.status_remarks}
+            </Text>
+          </View>
+        ) : null}
 
         {(order.production_schedule || order.estimated_completion_date || order.estimated_delivery_date) && (
           <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>

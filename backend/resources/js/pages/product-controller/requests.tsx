@@ -85,6 +85,9 @@ type Review = {
             formulation_notes: string | null;
             requested_ingredient_note: string | null;
             design_file_path: string | null;
+            logo_status?: 'pending' | 'approved' | 'revision_needed' | null;
+            logo_verified_at?: string | null;
+            logo_remarks?: string | null;
             client_notes: string | null;
         }[];
     };
@@ -458,16 +461,142 @@ export default function ProductRequests({
                                                     )}
 
                                                     {customization.design_file_path && (
-                                                        <div>
-                                                            <a
-                                                                className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-card px-3 py-1.5 text-xs font-semibold text-blue-600 hover:bg-muted dark:text-blue-400 shadow-2xs"
-                                                                href={`/storage/${customization.design_file_path}`}
-                                                                target="_blank"
-                                                                rel="noreferrer"
-                                                            >
-                                                                <ExternalLink className="size-3.5" />
-                                                                View Customer Artwork
-                                                            </a>
+                                                        <div className="rounded-xl border border-border/70 bg-muted/20 p-3.5 space-y-2.5">
+                                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                                                                    Client Brand Logo / Artwork Verification
+                                                                </p>
+                                                                <span
+                                                                    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                                                                        customization.logo_status === 'approved'
+                                                                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                                                            : customization.logo_status === 'revision_needed'
+                                                                              ? 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300'
+                                                                              : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
+                                                                    }`}
+                                                                >
+                                                                    {customization.logo_status === 'approved'
+                                                                        ? 'Logo Approved'
+                                                                        : customization.logo_status === 'revision_needed'
+                                                                          ? 'Revision Requested'
+                                                                          : 'Pending Logo Verification'}
+                                                                </span>
+                                                            </div>
+
+                                                            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                                                                <a
+                                                                    href={`/storage/${customization.design_file_path}`}
+                                                                    target="_blank"
+                                                                    rel="noreferrer"
+                                                                    className="block shrink-0 overflow-hidden rounded-lg border border-border/80 bg-card p-1.5"
+                                                                >
+                                                                    <img
+                                                                        src={`/storage/${customization.design_file_path}`}
+                                                                        alt="Client Brand Logo"
+                                                                        className="h-20 w-28 object-contain"
+                                                                    />
+                                                                </a>
+                                                                <div className="flex-1 space-y-2">
+                                                                    {customization.logo_remarks && (
+                                                                        <p className="text-xs text-muted-foreground">
+                                                                            <span className="font-semibold text-foreground">Verification Note:</span>{' '}
+                                                                            {customization.logo_remarks}
+                                                                        </p>
+                                                                    )}
+                                                                    <div className="flex flex-wrap items-center gap-2">
+                                                                        <a
+                                                                            className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-card px-2.5 py-1.5 text-xs font-semibold text-blue-600 hover:bg-muted dark:text-blue-400 shadow-2xs"
+                                                                            href={`/storage/${customization.design_file_path}`}
+                                                                            target="_blank"
+                                                                            rel="noreferrer"
+                                                                        >
+                                                                            <ExternalLink className="size-3.5" />
+                                                                            Open Full Photo
+                                                                        </a>
+                                                                        <Button
+                                                                            type="button"
+                                                                            size="sm"
+                                                                            className="h-7 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                                                                            onClick={() => {
+                                                                                router.patch(
+                                                                                    `/product-controller/requests/${editing.inquiry.inquiry_id}/customizations/${customization.customization_id}/verify-logo`,
+                                                                                    { logo_status: 'approved' },
+                                                                                    {
+                                                                                        preserveScroll: true,
+                                                                                        onSuccess: () => {
+                                                                                            setEditing((prev) =>
+                                                                                                prev
+                                                                                                    ? {
+                                                                                                          ...prev,
+                                                                                                          inquiry: {
+                                                                                                              ...prev.inquiry,
+                                                                                                              customizations: prev.inquiry.customizations.map((item) =>
+                                                                                                                  item.customization_id === customization.customization_id
+                                                                                                                      ? {
+                                                                                                                            ...item,
+                                                                                                                            logo_status: 'approved',
+                                                                                                                            logo_remarks: 'Brand logo & layout artwork verified and approved by Product Control.',
+                                                                                                                        }
+                                                                                                                      : item,
+                                                                                                              ),
+                                                                                                          },
+                                                                                                      }
+                                                                                                    : prev,
+                                                                                            );
+                                                                                        },
+                                                                                    },
+                                                                                );
+                                                                            }}
+                                                                        >
+                                                                            {customization.logo_status === 'approved' ? 'Approved ✓' : 'Approve Logo'}
+                                                                        </Button>
+                                                                        <Button
+                                                                            type="button"
+                                                                            size="sm"
+                                                                            variant="outline"
+                                                                            className="h-7 px-2.5 text-xs border-amber-400 text-amber-700 hover:bg-amber-50 dark:text-amber-300"
+                                                                            onClick={() => {
+                                                                                const note = window.prompt(
+                                                                                    'Enter revision instructions for the client (e.g., higher-res PNG needed, adjust label layout):',
+                                                                                    customization.logo_remarks ?? '',
+                                                                                );
+                                                                                if (note === null || !note.trim()) return;
+                                                                                const trimmed = note.trim();
+                                                                                router.patch(
+                                                                                    `/product-controller/requests/${editing.inquiry.inquiry_id}/customizations/${customization.customization_id}/verify-logo`,
+                                                                                    { logo_status: 'revision_needed', logo_remarks: trimmed },
+                                                                                    {
+                                                                                        preserveScroll: true,
+                                                                                        onSuccess: () => {
+                                                                                            setEditing((prev) =>
+                                                                                                prev
+                                                                                                    ? {
+                                                                                                          ...prev,
+                                                                                                          inquiry: {
+                                                                                                              ...prev.inquiry,
+                                                                                                              customizations: prev.inquiry.customizations.map((item) =>
+                                                                                                                  item.customization_id === customization.customization_id
+                                                                                                                      ? {
+                                                                                                                            ...item,
+                                                                                                                            logo_status: 'revision_needed',
+                                                                                                                            logo_remarks: trimmed,
+                                                                                                                        }
+                                                                                                                      : item,
+                                                                                                              ),
+                                                                                                          },
+                                                                                                      }
+                                                                                                    : prev,
+                                                                                            );
+                                                                                        },
+                                                                                    },
+                                                                                );
+                                                                            }}
+                                                                        >
+                                                                            Request Revision
+                                                                        </Button>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
                                                         </div>
                                                     )}
                                                 </div>

@@ -28,6 +28,7 @@ class Order extends Model
         'balance_payment_submitted_at',
         'balance_payment_verified_at',
         'status',
+        'status_remarks',
         'priority',
         'estimated_completion_date',
         'estimated_delivery_date',

@@ -169,6 +169,7 @@ class OrderController extends Controller
                 'priority'                     => $order->priority ?? 'normal',
                 'estimated_completion_date'    => $order->estimated_completion_date?->format('Y-m-d'),
                 'estimated_delivery_date'      => $order->estimated_delivery_date?->format('Y-m-d'),
+                'status_remarks'               => $order->status_remarks,
                 'total_amount'                 => $order->total_amount,
                 'initial_payment_amount'       => $order->initial_payment_amount,
                 'initial_payment_verified_at'  => $order->initial_payment_verified_at,

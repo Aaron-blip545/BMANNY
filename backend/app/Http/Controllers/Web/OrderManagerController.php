@@ -484,7 +484,8 @@ class OrderManagerController extends Controller
     public function updateStatus(Request $request, $id)
     {
         $validated = $request->validate([
-            'status' => 'required|in:approved,in_production,packed,ready_for_pickup,for_delivery,delivered,completed,cancelled',
+            'status'  => 'required|in:approved,in_production,packed,ready_for_pickup,for_delivery,delivered,completed,cancelled',
+            'remarks' => 'nullable|string|max:500',
         ]);
 
         $order = Order::with(['client.user', 'items.product', 'quotation.inquiry.customizations', 'latestProductionSchedule'])->findOrFail($id);
@@ -500,14 +501,37 @@ class OrderManagerController extends Controller
             ]);
         }
 
+        // Use Order Manager's custom remarks if provided, otherwise generate a smart default
+        $customRemark = trim((string) ($validated['remarks'] ?? ''));
+        $targetEndDate = $order->latestProductionSchedule?->target_end_date?->format('M d, Y')
+            ?? $order->estimated_completion_date?->format('M d, Y');
+        $hasUnpaidBalance = ((float) ($order->balance_payment_amount ?? 0) > 0) && ! $order->balance_payment_verified_at;
+
+        $remarkText = $customRemark !== '' ? $customRemark : match ($targetStatus) {
+            'approved'         => "Order #{$order->order_id} has been approved and queued for production planning.",
+            'in_production'    => $targetEndDate
+                ? "Production has started for Order #{$order->order_id}. Target completion: {$targetEndDate}."
+                : "Production has started for Order #{$order->order_id}.",
+            'packed'           => "Your batch for Order #{$order->order_id} has been packed and is undergoing final quality inspection.",
+            'ready_for_pickup' => $hasUnpaidBalance
+                ? "Your order is ready for pickup at BMANNY Partners Inc. Please settle your remaining balance and coordinate pickup within 5 business days (Mon–Fri, 9:00 AM–5:00 PM)."
+                : "Your order is ready for pickup at BMANNY Partners Inc. Please coordinate pickup within 5 business days (Mon–Fri, 9:00 AM–5:00 PM).",
+            'for_delivery'     => "Order #{$order->order_id} has been released and dispatched for delivery.",
+            'delivered'        => "Order #{$order->order_id} has been delivered.",
+            'completed'        => "Order #{$order->order_id} is now completed. Thank you for partnering with BMANNY!",
+            'cancelled'        => "Order #{$order->order_id} has been cancelled.",
+            default            => null,
+        };
+
         try {
-            DB::transaction(function () use ($order, $previousStatus, $targetStatus) {
+            DB::transaction(function () use ($order, $previousStatus, $targetStatus, $remarkText) {
                 // Fallback for legacy orders whose BOM inventory wasn't deducted yet on payment confirmation
                 if ($targetStatus === 'in_production' && $previousStatus !== 'in_production' && $order->inventory_deducted_at === null) {
                     InventoryService::deductOrderMaterials($order);
                 }
 
                 $order->status = $targetStatus;
+                $order->status_remarks = $remarkText;
 
                 // Record real milestone timestamps
                 $now = now();
@@ -553,17 +577,22 @@ class OrderManagerController extends Controller
                 ->withErrors(['inventory' => $e->getMessage()]);
         }
 
-        // Notify client about order status change
+        // Notify client about order status change (with remarks/instructions)
         if ($order->client && $order->client->user) {
             $statusLabel = ucwords(str_replace('_', ' ', $order->status));
+            $notifBody = $remarkText
+                ? "Status: {$statusLabel} — {$remarkText}"
+                : "Your order status is now: {$statusLabel}";
+
             NotificationService::send(
                 $order->client->user->user_id,
                 'order',
-                "Order #{$order->order_id} Update",
-                "Your order status is now: {$statusLabel}",
+                "Order #{$order->order_id} — {$statusLabel}",
+                $notifBody,
                 [
                     'order_id' => $order->order_id,
                     'status'   => $order->status,
+                    'remarks'  => $remarkText,
                 ]
             );
         }

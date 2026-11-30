@@ -526,12 +526,18 @@ export default function QuotationCreate({ pendingInquiries, selectedInquiryId, p
         : { initial: '', balance: '', initialLabel: 'Before production', balanceLabel: 'Before pickup' };
     const initialDetails = initialInq ? buildAutoItemDetails(initialInq, packageCatalog) : '';
 
+    const defaultValidUntil = (() => {
+        const d = new Date();
+        d.setDate(d.getDate() + 7);
+        return format(d, 'yyyy-MM-dd');
+    })();
+
     const { data, setData, post, processing, errors } = useForm({
         inquiry_id: selectedInquiryId ? String(selectedInquiryId) : '',
         total_amount: initialTotal,
         initial_payment_amount: initialMilestones.initial,
         balance_payment_amount: initialMilestones.balance,
-        valid_until: '',
+        valid_until: defaultValidUntil,
         item_details: initialDetails,
     });
 

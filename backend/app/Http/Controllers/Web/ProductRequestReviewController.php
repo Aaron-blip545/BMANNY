@@ -217,4 +217,58 @@ class ProductRequestReviewController extends Controller
 
         return back()->with('success', 'Availability response sent to Sales Agent.');
     }
+
+    /**
+     * Verify (approve or request revision on) a client's uploaded brand logo / artwork.
+     * PATCH /product-controller/requests/{inquiry_id}/customizations/{customization_id}/verify-logo
+     */
+    public function verifyLogo(Request $request, int $inquiry_id, int $customization_id): RedirectResponse
+    {
+        $validated = $request->validate([
+            'logo_status'  => 'required|in:approved,revision_needed',
+            'logo_remarks' => 'nullable|string|max:500',
+        ]);
+
+        $inquiry = Inquiry::with('client.user')->findOrFail($inquiry_id);
+        $customization = \App\Models\InquiryCustomization::where('inquiry_id', $inquiry_id)
+            ->where('customization_id', $customization_id)
+            ->firstOrFail();
+
+        $remarks = trim((string) ($validated['logo_remarks'] ?? ''));
+        if ($validated['logo_status'] === 'revision_needed' && $remarks === '') {
+            return back()->withErrors(['logo_remarks' => 'Please enter a short note explaining what needs to be revised on the logo.']);
+        }
+
+        $actor = $request->user('web');
+        $customization->update([
+            'logo_status'      => $validated['logo_status'],
+            'logo_verified_by' => $actor?->user_id,
+            'logo_verified_at' => now(),
+            'logo_remarks'     => $remarks !== '' ? $remarks : ($validated['logo_status'] === 'approved' ? 'Brand logo & layout artwork verified and approved by Product Control.' : null),
+        ]);
+
+        $isApproved = $validated['logo_status'] === 'approved';
+        if ($inquiry->client && $inquiry->client->user) {
+            NotificationService::send(
+                $inquiry->client->user->user_id,
+                'inquiry',
+                $isApproved ? "Brand Logo Approved — Inquiry #{$inquiry->inquiry_id}" : "Logo Revision Requested — Inquiry #{$inquiry->inquiry_id}",
+                $isApproved
+                    ? "Your uploaded brand logo/artwork for Inquiry #{$inquiry->inquiry_id} has been verified and approved by Product Control."
+                    : "Product Control requested a revision on your brand logo for Inquiry #{$inquiry->inquiry_id}: {$remarks}",
+                [
+                    'inquiry_id'       => $inquiry->inquiry_id,
+                    'customization_id' => $customization->customization_id,
+                    'logo_status'      => $validated['logo_status'],
+                    'logo_remarks'     => $customization->logo_remarks,
+                ]
+            );
+        }
+
+        $msg = $isApproved
+            ? "Client logo approved for Inquiry #{$inquiry->inquiry_id}."
+            : "Logo revision requested for Inquiry #{$inquiry->inquiry_id}.";
+
+        return back()->with('success', $msg);
+    }
 }

@@ -138,6 +138,7 @@ interface PlanningEstimate {
 interface Order {
     order_id: number;
     status: OrderStatus;
+    status_remarks?: string | null;
     priority?: 'normal' | 'high' | 'rush';
     estimated_completion_date?: string | null;
     estimated_delivery_date?: string | null;
@@ -450,6 +451,8 @@ function OrderRow({ order, updatingId, onUpdateStatus, onUpdatePriority, onReque
 export default function OrdersIndex({ orders }: Props) {
     const { flash, errors } = usePage().props as any;
     const [updatingId, setUpdatingId] = useState<number | null>(null);
+    const [statusUpdateTarget, setStatusUpdateTarget] = useState<{ order: Order; newStatus: OrderStatus } | null>(null);
+    const [statusRemarks, setStatusRemarks] = useState('');
     const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
     const [cancelConfirmText, setCancelConfirmText] = useState('');
     const [search, setSearch] = useState('');
@@ -573,30 +576,60 @@ export default function OrdersIndex({ orders }: Props) {
         }
     }, [flash?.error, errors?.inventory, errors?.error]);
 
-    async function handleUpdateStatus(orderId: number, newStatus: OrderStatus) {
-        const isProd = newStatus === 'in_production';
-        const statusLabel = newStatus.replace(/_/g, ' ');
-        const formattedLabel = statusLabel.charAt(0).toUpperCase() + statusLabel.slice(1);
+    function getDefaultStatusRemark(order: Order | undefined, newStatus: OrderStatus): string {
+        const orderId = order?.order_id ?? '';
+        const targetEnd = order?.latest_production_schedule?.target_end_date ?? order?.estimated_completion_date ?? order?.planning?.estimated_completion_date ?? null;
+        const hasUnpaidBalance = Number(order?.balance_payment_amount ?? 0) > 0 && !order?.balance_payment_verified_at;
 
-        const confirmed = await confirmModal({
-            title: isProd ? `Start Production for Order #${orderId}?` : `Update Order #${orderId}?`,
-            text: isProd
-                ? `Change status to "In Production"? This will check and deduct the required raw materials from inventory.`
-                : `Update order #${orderId} status to "${formattedLabel}"?`,
-            confirmButtonText: isProd ? 'Start Production' : 'Update Status',
-            cancelButtonText: 'Cancel',
-            icon: 'question',
-        });
+        switch (newStatus) {
+            case 'approved':
+                return `Order #${orderId} has been approved and queued for production planning.`;
+            case 'in_production':
+                return targetEnd
+                    ? `Production has started for Order #${orderId}. Target completion: ${targetEnd}.`
+                    : `Production has started for Order #${orderId}.`;
+            case 'packed':
+                return `Your batch for Order #${orderId} has been packed and is undergoing final quality inspection.`;
+            case 'ready_for_pickup':
+                return hasUnpaidBalance
+                    ? `Your order is ready for pickup at BMANNY Partners Inc. Please settle your remaining balance and coordinate pickup within 5 business days (Mon–Fri, 9:00 AM–5:00 PM).`
+                    : `Your order is ready for pickup at BMANNY Partners Inc. Please coordinate pickup within 5 business days (Mon–Fri, 9:00 AM–5:00 PM).`;
+            case 'for_delivery':
+                return `Order #${orderId} has been released and dispatched for delivery.`;
+            case 'delivered':
+                return `Order #${orderId} has been delivered.`;
+            case 'completed':
+                return `Order #${orderId} is now completed. Thank you for partnering with BMANNY!`;
+            case 'cancelled':
+                return `Order #${orderId} has been cancelled.`;
+            default:
+                return '';
+        }
+    }
 
-        if (!confirmed) return;
+    function handleUpdateStatus(orderId: number, newStatus: OrderStatus) {
+        const targetOrder = orders.find((o) => o.order_id === orderId);
+        if (!targetOrder) return;
+        setStatusRemarks(getDefaultStatusRemark(targetOrder, newStatus));
+        setStatusUpdateTarget({ order: targetOrder, newStatus });
+    }
+
+    function confirmStatusUpdate() {
+        if (!statusUpdateTarget) return;
+        const { order, newStatus } = statusUpdateTarget;
+        const orderId = order.order_id;
 
         setUpdatingId(orderId);
         router.patch(
             route('orders.update-status', orderId),
-            { status: newStatus },
+            { status: newStatus, remarks: statusRemarks.trim() },
             {
                 preserveScroll: true,
-                onFinish: () => setUpdatingId(null),
+                onFinish: () => {
+                    setUpdatingId(null);
+                    setStatusUpdateTarget(null);
+                    setStatusRemarks('');
+                },
                 onError: (errs) => {
                     const message = errs.inventory || errs.error || Object.values(errs).join(' ') || 'Could not update order status.';
                     showOrderErrorModal(message);
@@ -1011,6 +1044,18 @@ export default function OrdersIndex({ orders }: Props) {
                                     </div>
                                 )}
 
+                                {/* Latest Order Status Remarks */}
+                                {viewingOrder.status_remarks && (
+                                    <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-3.5 text-xs">
+                                        <p className="text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                                            Latest Status Remarks (Sent to Client)
+                                        </p>
+                                        <p className="mt-1 text-foreground leading-relaxed whitespace-pre-wrap">
+                                            {viewingOrder.status_remarks}
+                                        </p>
+                                    </div>
+                                )}
+
                                 {/* Production Schedule & Inventory Feasibility */}
                                 <div className="rounded-xl border border-border/70 bg-card p-4 space-y-3 shadow-xs">
                                     <div className="flex items-center justify-between border-b border-border/60 pb-2.5">
@@ -1235,6 +1280,76 @@ export default function OrdersIndex({ orders }: Props) {
                     </div>
                 </SheetContent>
             </Sheet>
+
+            {/* Status Update + Smart Pre-filled Remarks Dialog */}
+            <Dialog open={statusUpdateTarget !== null} onOpenChange={(open) => !open && setStatusUpdateTarget(null)}>
+                <DialogContent className="sm:max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>
+                            {statusUpdateTarget?.newStatus === 'in_production'
+                                ? `Start Production for Order #${statusUpdateTarget?.order.order_id}?`
+                                : `Update Order #${statusUpdateTarget?.order.order_id} Status`}
+                        </DialogTitle>
+                        <DialogDescription>
+                            {statusUpdateTarget && (
+                                <>
+                                    Changing status to{' '}
+                                    <span className="font-semibold text-foreground capitalize">
+                                        {statusUpdateTarget.newStatus.replace(/_/g, ' ')}
+                                    </span>{' '}
+                                    for {statusUpdateTarget.order.client?.business_name ?? 'this client'}.
+                                    {statusUpdateTarget.newStatus === 'in_production'
+                                        ? ' Required raw materials will be checked against inventory.'
+                                        : ''}
+                                </>
+                            )}
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="space-y-2">
+                        <label
+                            htmlFor="order-status-remarks"
+                            className="block text-xs font-bold uppercase tracking-wider text-muted-foreground"
+                        >
+                            Remarks / Client Instructions
+                        </label>
+                        <textarea
+                            id="order-status-remarks"
+                            rows={3}
+                            maxLength={500}
+                            value={statusRemarks}
+                            onChange={(e) => setStatusRemarks(e.target.value)}
+                            placeholder="Add pickup window, holiday notice, delay, or batch details..."
+                            className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground shadow-xs focus:outline-none focus:ring-2 focus:ring-primary/40"
+                        />
+                        <p className="text-[11px] text-muted-foreground">
+                            Auto-filled for this status — edit if there&apos;s a holiday, delay, or special pickup instruction. Sent directly to the client&apos;s mobile notification.
+                        </p>
+                    </div>
+
+                    <DialogFooter>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setStatusUpdateTarget(null)}
+                            disabled={updatingId === statusUpdateTarget?.order.order_id}
+                        >
+                            Cancel
+                        </Button>
+                        <Button
+                            type="button"
+                            onClick={confirmStatusUpdate}
+                            disabled={updatingId === statusUpdateTarget?.order.order_id}
+                        >
+                            {updatingId === statusUpdateTarget?.order.order_id
+                                ? 'Updating…'
+                                : statusUpdateTarget?.newStatus === 'in_production'
+                                    ? 'Start Production & Notify'
+                                    : 'Confirm & Notify Client'}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
 
             {/* Cancel confirmation dialog - requires typing the order number
                 as an extra safety precaution before a cancellation goes through. */}

@@ -136,6 +136,9 @@ Route::middleware(['backend.auth'])->group(function () {
             ->name('product-controller.requests.index');
         Route::patch('product-controller/requests/{id}', [ProductRequestReviewController::class, 'review'])
             ->name('product-controller.requests.review');
+        Route::patch('product-controller/requests/{inquiry_id}/customizations/{customization_id}/verify-logo', [ProductRequestReviewController::class, 'verifyLogo'])
+            ->middleware('throttle:write')
+            ->name('product-controller.requests.verify-logo');
 
         // Packaging CRUD (store, update, destroy) - UI is now integrated into Product Management tabs
         Route::post('product-controller/packaging', [PackagingController::class, 'store'])

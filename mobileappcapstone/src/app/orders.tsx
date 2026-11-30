@@ -627,13 +627,24 @@ export default function OrdersScreen() {
                   {inq.has_quotation && inq.quotation_status === 'sent' && !inq.payment_submitted_at && inq.manufacturing_review?.status !== 'unavailable' ? (
                     <TouchableOpacity
                       style={styles.viewBtn}
-                      onPress={() => router.push({
-                        pathname: '/payment-method',
-                        params: {
-                          quotationId: String(inq.quotation_id),
-                          amount: String(inq.quotation_payment_due_amount ?? inq.quotation_amount),
-                        },
-                      })}
+                      onPress={() => {
+                        const totalQ = Number(inq.quotation_amount ?? 0);
+                        const dueNow = Number(inq.quotation_payment_due_amount ?? inq.quotation_amount ?? 0);
+                        const remBal = inq.quotation_balance_due_amount != null
+                          ? Number(inq.quotation_balance_due_amount)
+                          : Math.max(0, totalQ - dueNow);
+                        router.push({
+                          pathname: '/payment-method',
+                          params: {
+                            quotationId: String(inq.quotation_id),
+                            amount: String(dueNow),
+                            totalQuotation: String(totalQ),
+                            remainingBalance: String(remBal),
+                            dueLabel: remBal > 0 ? 'Before production' : 'Full payment',
+                            validUntil: inq.quotation_valid_until || '',
+                          },
+                        });
+                      }}
                     >
                       <Text style={styles.viewBtnText}>Pay Now</Text>
                     </TouchableOpacity>
@@ -994,7 +1005,16 @@ export default function OrdersScreen() {
                     {order.status === 'ready_for_pickup' && !order.balance_payment_submitted_at && !order.balance_payment_verified_at && order.balance_payment_amount ? (
                       <TouchableOpacity
                         style={styles.balanceBtn}
-                        onPress={() => router.push({ pathname: '/payment', params: { orderId: String(order.order_id), amount: String(order.balance_payment_amount), paymentMethod: 'bank_transfer' } })}
+                        onPress={() => router.push({
+                          pathname: '/payment',
+                          params: {
+                            orderId: String(order.order_id),
+                            amount: String(order.balance_payment_amount),
+                            totalQuotation: String(order.total_amount ?? ''),
+                            initialPaid: String(order.initial_payment_amount ?? ''),
+                            paymentMethod: 'bank_transfer',
+                          },
+                        })}
                       >
                         <Text style={styles.balanceBtnText}>Pay Balance ₱{Number(order.balance_payment_amount).toLocaleString('en-PH')}</Text>
                       </TouchableOpacity>

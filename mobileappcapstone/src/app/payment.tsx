@@ -24,18 +24,44 @@ const ProfileIcon = ({ colors }: { colors: any }) => (
 
 export default function PaymentScreen() {
   const { colors } = useTheme();
-  const { quotationId, orderId, amount, paymentMethod } = useLocalSearchParams<{
+  const {
+    quotationId,
+    orderId,
+    amount,
+    paymentMethod,
+    totalQuotation,
+    remainingBalance,
+    initialPaid,
+    dueLabel,
+    validUntil,
+  } = useLocalSearchParams<{
     quotationId: string;
     orderId: string;
     amount: string;
     paymentMethod: string;
+    totalQuotation?: string;
+    remainingBalance?: string;
+    initialPaid?: string;
+    dueLabel?: string;
+    validUntil?: string;
   }>();
   const [proofImage, setProofImage] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [accounts, setAccounts] = useState<Array<{ bank: string; account_name: string; account_number: string }>>([]);
 
-  const totalAmount = parseFloat(amount) || 0;
+  const amountDueNow = parseFloat(amount) || 0;
+  const totalContract = totalQuotation ? parseFloat(totalQuotation) : amountDueNow;
+  const remainingBal = remainingBalance ? parseFloat(remainingBalance) : Math.max(0, totalContract - amountDueNow);
+  const initialPaidAmt = initialPaid ? parseFloat(initialPaid) : Math.max(0, totalContract - amountDueNow);
+  const formattedDeadline = validUntil
+    ? (() => {
+        const d = new Date(validUntil);
+        return Number.isNaN(d.getTime())
+          ? validUntil
+          : d.toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' });
+      })()
+    : null;
   const method = paymentMethod || 'bank_transfer';
   const bpi = accounts.find((account) => account.bank === 'BPI') ?? { bank: 'BPI', account_name: 'BMANNY', account_number: '2059422815' };
   const goTyme = accounts.find((account) => account.bank === 'GoTyme Bank') ?? { bank: 'GoTyme Bank', account_name: 'BMANNY', account_number: '010233551651' };
@@ -98,20 +124,56 @@ export default function PaymentScreen() {
         </View>
 
         <View style={[styles.totalSection, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>{orderId ? 'Balance Payment' : 'Initial Payment'}</Text>
+          <Text style={[styles.sectionTitle, { color: colors.text }]}>
+            {orderId ? 'Statement of Account — Final Balance' : 'Statement of Account — Initial Payment'}
+          </Text>
           <View style={styles.summaryRow}>
             <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>{orderId ? 'Order' : 'Quotation'}</Text>
             <Text style={[styles.summaryValue, { color: colors.text }]}>#{orderId || quotationId}</Text>
           </View>
           <View style={styles.summaryRow}>
-            <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>Payment Method</Text>
-            <Text style={[styles.summaryValue, { color: colors.text }]}>
-              Bank Transfer
+            <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>
+              {orderId ? 'Total Contract Amount' : 'Total Quotation Amount'}
+            </Text>
+            <Text style={[styles.summaryValue, { color: colors.text, fontWeight: '700' }]}>
+              ₱{totalContract.toLocaleString('en-PH')}
             </Text>
           </View>
+          {orderId ? (
+            <View style={styles.summaryRow}>
+              <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>Initial Payment Verified</Text>
+              <Text style={[styles.summaryValue, { color: '#10B981', fontWeight: '600' }]}>
+                ₱{initialPaidAmt.toLocaleString('en-PH')}
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.summaryRow}>
+              <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>Remaining Balance (Before Pickup)</Text>
+              <Text style={[styles.summaryValue, { color: remainingBal > 0 ? '#F59E0B' : '#10B981', fontWeight: '600' }]}>
+                {remainingBal > 0 ? `₱${remainingBal.toLocaleString('en-PH')}` : '₱0 (Paid in full)'}
+              </Text>
+            </View>
+          )}
+          {formattedDeadline && !orderId ? (
+            <View style={styles.summaryRow}>
+              <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>Payment Deadline (Valid Until)</Text>
+              <Text style={[styles.summaryValue, { color: colors.text, fontWeight: '600' }]}>{formattedDeadline}</Text>
+            </View>
+          ) : null}
+          <View style={styles.summaryRow}>
+            <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>Payment Method</Text>
+            <Text style={[styles.summaryValue, { color: colors.text }]}>Bank Transfer</Text>
+          </View>
           <View style={[styles.summaryRow, styles.totalRow]}>
-            <Text style={[styles.totalLabel, { color: colors.text }]}>Total Amount</Text>
-            <Text style={[styles.totalValue, { color: '#2196F3' }]}>₱{totalAmount.toLocaleString()}</Text>
+            <View style={{ flex: 1, paddingRight: 8 }}>
+              <Text style={[styles.totalLabel, { color: colors.text }]}>
+                {orderId ? 'Balance Due Now' : 'Amount Due Now'}
+              </Text>
+              <Text style={{ fontSize: 11, color: colors.textSecondary, marginTop: 2 }}>
+                {orderId ? 'Required before pickup / release' : (dueLabel || 'Required before production')}
+              </Text>
+            </View>
+            <Text style={[styles.totalValue, { color: '#2196F3' }]}>₱{amountDueNow.toLocaleString('en-PH')}</Text>
           </View>
         </View>
 

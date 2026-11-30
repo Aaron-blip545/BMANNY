@@ -21,8 +21,26 @@ const paymentMethods: PaymentMethod[] = [
 
 export default function PaymentMethodScreen() {
   const { colors } = useTheme();
-  const { quotationId, amount } = useLocalSearchParams<{ quotationId: string; amount: string }>();
+  const {
+    quotationId,
+    amount,
+    totalQuotation,
+    remainingBalance,
+    dueLabel,
+    validUntil,
+  } = useLocalSearchParams<{
+    quotationId: string;
+    amount: string;
+    totalQuotation?: string;
+    remainingBalance?: string;
+    dueLabel?: string;
+    validUntil?: string;
+  }>();
   const [selectedMethod, setSelectedMethod] = useState<string | null>(null);
+
+  const dueNowNum = amount ? parseFloat(amount) : 0;
+  const totalQNum = totalQuotation ? parseFloat(totalQuotation) : dueNowNum;
+  const remBalNum = remainingBalance ? parseFloat(remainingBalance) : Math.max(0, totalQNum - dueNowNum);
 
   const handleSelect = (id: string) => {
     setSelectedMethod(id);
@@ -36,6 +54,10 @@ export default function PaymentMethodScreen() {
       params: {
         quotationId,
         amount,
+        totalQuotation: totalQuotation || String(totalQNum),
+        remainingBalance: remainingBalance || String(remBalNum),
+        dueLabel: dueLabel || 'Before production',
+        validUntil: validUntil || '',
         paymentMethod: selectedMethod,
       },
     });
@@ -55,10 +77,34 @@ export default function PaymentMethodScreen() {
         </View>
 
         <View style={[styles.amountCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={[styles.amountLabel, { color: colors.textSecondary }]}>Amount Due</Text>
-          <Text style={[styles.amountValue, { color: '#2196F3' }]}>
-            ₱{amount ? parseFloat(amount).toLocaleString() : '0'}
+          <Text style={[styles.amountLabel, { color: colors.textSecondary }]}>
+            Amount Due Now ({dueLabel || 'Initial Payment'})
           </Text>
+          <Text style={[styles.amountValue, { color: '#2196F3' }]}>
+            ₱{dueNowNum.toLocaleString('en-PH')}
+          </Text>
+          {totalQNum > 0 && (
+            <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border, gap: 4, width: '100%' }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <Text style={{ fontSize: 12, color: colors.textSecondary }}>Total Quotation Amount</Text>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: colors.text }}>₱{totalQNum.toLocaleString('en-PH')}</Text>
+              </View>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <Text style={{ fontSize: 12, color: colors.textSecondary }}>Remaining Balance (Before Pickup)</Text>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: remBalNum > 0 ? '#F59E0B' : '#10B981' }}>
+                  ₱{remBalNum.toLocaleString('en-PH')}
+                </Text>
+              </View>
+              {validUntil ? (
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                  <Text style={{ fontSize: 12, color: colors.textSecondary }}>Payment Deadline</Text>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: colors.text }}>
+                    {new Date(validUntil).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          )}
         </View>
 
         <View style={styles.paymentOptions}>

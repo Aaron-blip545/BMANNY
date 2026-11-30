@@ -369,7 +369,7 @@ class SalesAgentController extends Controller
             'total_amount'           => $totalAmount,
             'initial_payment_amount' => $initialAmount,
             'balance_payment_amount' => $balanceAmount,
-            'valid_until'            => $validated['valid_until'] ?? null,
+            'valid_until'            => $validated['valid_until'] ?? now()->addDays(7)->toDateString(),
             'item_details'           => $validated['item_details'] ?? null,
             'product_specification'  => QuotationSpecificationService::forInquiry($inquiry),
             'status'                 => 'sent',
