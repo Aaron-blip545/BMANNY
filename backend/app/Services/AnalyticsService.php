@@ -21,17 +21,25 @@ class AnalyticsService
      * Return a ranked leaderboard of top-buying clients, including a
      * "likely to order next" forecast flag.
      */
-    public function topBuyers(int $limit = 8): array
+    public function topBuyers(int $limit = 8, ?Carbon $from = null, ?Carbon $to = null): array
     {
         $now = now();
 
-        $orderStats = Order::where('status', '!=', 'cancelled')
+        $orderStatsQuery = Order::where('status', '!=', 'cancelled');
+        $inquiryCountsQuery = Inquiry::query();
+        if ($from && $to) {
+            $orderStatsQuery->whereBetween('created_at', [$from, $to]);
+            $inquiryCountsQuery->whereBetween('created_at', [$from, $to]);
+        }
+
+        $orderStats = $orderStatsQuery
             ->selectRaw('client_id, COUNT(*) as order_count, SUM(total_amount) as total_spent, MAX(created_at) as last_order_at')
             ->groupBy('client_id')
             ->get()
             ->keyBy('client_id');
 
-        $inquiryCounts = Inquiry::selectRaw('client_id, COUNT(*) as inquiry_count')
+        $inquiryCounts = $inquiryCountsQuery
+            ->selectRaw('client_id, COUNT(*) as inquiry_count')
             ->groupBy('client_id')
             ->get()
             ->keyBy('client_id');
@@ -157,28 +165,111 @@ class AnalyticsService
         })->all();
     }
 
+    /** Return real, consistently scoped data for a custom [from, to] date range. */
+    public function customPeriod(Carbon $from, Carbon $to): array
+    {
+        $start = $from->copy()->startOfDay();
+        $end = $to->copy()->endOfDay();
+        $spanDays = max(1, (int) $start->diffInDays($end) + 1);
+
+        if ($spanDays <= 31) {
+            $buckets = collect(range(0, $spanDays - 1))
+                ->map(fn (int $offset) => $start->copy()->addDays($offset));
+            $keyFormat = 'Y-m-d';
+            $labelFormat = $spanDays <= 10 ? 'M j' : 'j';
+        } elseif ($spanDays <= 180) {
+            $buckets = collect();
+            $cursor = $start->copy()->startOfWeek();
+            while ($cursor->lte($end)) {
+                $buckets->push($cursor->copy());
+                $cursor->addWeek();
+            }
+            $keyFormat = 'o-W';
+            $labelFormat = 'M j';
+        } else {
+            $buckets = collect();
+            $cursor = $start->copy()->startOfMonth();
+            while ($cursor->lte($end)) {
+                $buckets->push($cursor->copy());
+                $cursor->addMonth();
+            }
+            $keyFormat = 'Y-m';
+            $labelFormat = 'M Y';
+        }
+
+        $inquiryIds = Inquiry::whereBetween('created_at', [$start, $end])->pluck('inquiry_id');
+        $inquiriesCount = $inquiryIds->count();
+        $quotedCount = $inquiryIds->isNotEmpty()
+            ? Quotation::whereIn('inquiry_id', $inquiryIds)->distinct('inquiry_id')->count('inquiry_id')
+            : 0;
+        $paidCount = $inquiryIds->isNotEmpty()
+            ? Quotation::whereIn('inquiry_id', $inquiryIds)->whereNotNull('payment_submitted_at')->distinct('inquiry_id')->count('inquiry_id')
+            : 0;
+        $convertedCount = $inquiryIds->isNotEmpty()
+            ? Order::whereHas('quotation', fn ($q) => $q->whereIn('inquiry_id', $inquiryIds))
+                ->where('status', '!=', 'cancelled')
+                ->count()
+            : 0;
+
+        $activeOrders = Order::whereBetween('created_at', [$start, $end])
+            ->where('status', '!=', 'cancelled');
+
+        $inquiries = Inquiry::whereBetween('created_at', [$start, $end])->get(['created_at']);
+        $orders = Order::whereBetween('created_at', [$start, $end])
+            ->where('status', '!=', 'cancelled')
+            ->get(['created_at']);
+
+        $activity = $buckets->map(fn (Carbon $bucket) => [
+            'label'     => $bucket->format($labelFormat),
+            'inquiries' => $inquiries->filter(fn ($item) => $item->created_at->format($keyFormat) === $bucket->format($keyFormat))->count(),
+            'orders'    => $orders->filter(fn ($item) => $item->created_at->format($keyFormat) === $bucket->format($keyFormat))->count(),
+        ])->values()->all();
+
+        return [
+            'context'         => $this->rangeLabel($start, $end),
+            'activity'        => $activity,
+            'statusBreakdown' => $this->orderStatusBreakdown($start, $end),
+            'funnel'          => [
+                ['label' => 'Inquiries', 'value' => $inquiriesCount],
+                ['label' => 'Quotes Sent', 'value' => $quotedCount],
+                ['label' => 'Payment Proofs', 'value' => $paidCount],
+                ['label' => 'Converted Orders', 'value' => $convertedCount],
+            ],
+            'conversionRate'  => $inquiriesCount > 0 ? round(($convertedCount / $inquiriesCount) * 100, 1) : 0.0,
+            'activeOrders'    => (clone $activeOrders)->count(),
+            'totalRevenue'    => (float) (clone $activeOrders)->sum('total_amount'),
+        ];
+    }
+
     /**
      * Sales performance, quotation win rate, payment collections, and repeat-order opportunities.
      */
-    public function salesPerformance(): array
+    public function salesPerformance(?Carbon $from = null, ?Carbon $to = null): array
     {
-        $totalQuotes = Quotation::count();
-        $acceptedQuotes = Quotation::where('status', 'accepted')->count();
-        $rejectedQuotes = Quotation::where('status', 'rejected')->count();
-        $pendingQuotes = Quotation::where('status', 'sent')->count();
-
+        $quotesBase = Quotation::query();
         $activeOrders = Order::where('status', '!=', 'cancelled');
+
+        if ($from && $to) {
+            $quotesBase->whereBetween('created_at', [$from, $to]);
+            $activeOrders->whereBetween('created_at', [$from, $to]);
+        }
+
+        $totalQuotes = (clone $quotesBase)->count();
+        $acceptedQuotes = (clone $quotesBase)->where('status', 'accepted')->count();
+        $rejectedQuotes = (clone $quotesBase)->where('status', 'rejected')->count();
+        $pendingQuotes = (clone $quotesBase)->where('status', 'sent')->count();
+
         $activeCount = (clone $activeOrders)->count();
         $totalContractValue = (float) (clone $activeOrders)->sum('total_amount');
         $avgOrderValue = $activeCount > 0 ? round($totalContractValue / $activeCount, 2) : 0.0;
 
-        $initialCollected = (float) Order::where('status', '!=', 'cancelled')
+        $initialCollected = (float) (clone $activeOrders)
             ->whereNotNull('initial_payment_verified_at')
             ->sum('initial_payment_amount');
-        $balanceCollected = (float) Order::where('status', '!=', 'cancelled')
+        $balanceCollected = (float) (clone $activeOrders)
             ->whereNotNull('balance_payment_verified_at')
             ->sum('balance_payment_amount');
-        $outstandingBalance = (float) Order::where('status', '!=', 'cancelled')
+        $outstandingBalance = (float) (clone $activeOrders)
             ->whereNull('balance_payment_verified_at')
             ->sum('balance_payment_amount');
 
@@ -413,10 +504,26 @@ class AnalyticsService
     /**
      * Production schedules, priority orders, and delivery batch analytics.
      */
-    public function productionAndOrderAnalytics(): array
+    public function productionAndOrderAnalytics(?Carbon $from = null, ?Carbon $to = null): array
     {
-        $schedules = ProductionSchedule::all();
+        $schedulesQuery = ProductionSchedule::with('order.client');
+        $ordersQuery = Order::with('client');
+        $batchesQuery = DeliveryBatch::with('order.client');
+
+        if ($from && $to) {
+            $schedulesQuery->whereBetween('created_at', [$from, $to]);
+            $ordersQuery->whereBetween('created_at', [$from, $to]);
+            $batchesQuery->whereBetween('created_at', [$from, $to]);
+        }
+
+        $schedules = $schedulesQuery->orderByDesc('production_start_date')->get();
         $completedSchedules = $schedules->where('production_status', 'completed');
+        $inProgressSchedules = $schedules->where('production_status', 'in_progress');
+        $scheduledOnly = $schedules->where('production_status', 'scheduled');
+        $delayedSchedules = $schedules->filter(
+            fn ($s) => $s->production_status === 'delayed' || ($s->is_overdue && ! in_array($s->production_status, ['completed', 'cancelled'], true))
+        );
+
         $onTimeCount = $completedSchedules->filter(function ($s) {
             if (! $s->actual_end_date || ! $s->target_end_date) {
                 return true;
@@ -424,24 +531,69 @@ class AnalyticsService
             return Carbon::parse($s->actual_end_date)->lte(Carbon::parse($s->target_end_date));
         })->count();
 
-        $priorityCounts = Order::whereNotIn('status', ['completed', 'cancelled'])
-            ->selectRaw("COALESCE(priority, 'normal') as priority, COUNT(*) as total")
-            ->groupBy(DB::raw("COALESCE(priority, 'normal')"))
-            ->pluck('total', 'priority');
+        $allOrders = $ordersQuery->get();
+        $activeOrders = $allOrders->whereNotIn('status', ['completed', 'cancelled']);
+        $priorityCounts = $activeOrders->groupBy(fn ($o) => $o->priority ?: 'normal')->map->count();
 
-        $batches = DeliveryBatch::all();
+        $scheduledOrderIds = ProductionSchedule::whereNotIn('production_status', ['cancelled'])
+            ->pluck('order_id')
+            ->unique()
+            ->all();
+        $awaitingScheduleCount = $allOrders
+            ->whereIn('status', ['approved', 'in_production'])
+            ->whereNotIn('order_id', $scheduledOrderIds)
+            ->count();
 
-        $completedOrders = Order::where('status', 'completed')
-            ->whereNotNull('completed_at')
-            ->get(['created_at', 'completed_at']);
+        // Delivery Batches: count explicit DeliveryBatch records PLUS any order that is ready for pickup /
+        // for delivery / delivered / completed without explicit split delivery batches so total available
+        // delivery batches (X in delivered/X) accurately reflects real fulfillment availability.
+        $batches = $batchesQuery->get();
+        $ordersWithExplicitBatches = $batches->pluck('order_id')->unique()->all();
+
+        $implicitDeliverableOrders = $allOrders->filter(
+            fn ($o) => ! in_array($o->order_id, $ordersWithExplicitBatches, true)
+                && in_array($o->status, ['packed', 'ready_for_pickup', 'for_delivery', 'delivered', 'completed'], true)
+        );
+
+        $deliveredCount = $batches->where('delivery_status', 'delivered')->count()
+            + $implicitDeliverableOrders->whereIn('status', ['delivered', 'completed'])->count();
+        $inTransitCount = $batches->where('delivery_status', 'for_delivery')->count()
+            + $implicitDeliverableOrders->where('status', 'for_delivery')->count();
+        $readyForPickupCount = $batches->where('delivery_status', 'ready_for_pickup')->count()
+            + $implicitDeliverableOrders->where('status', 'ready_for_pickup')->count();
+        $scheduledDeliveryCount = $batches->whereIn('delivery_status', ['scheduled', 'packed'])->count()
+            + $implicitDeliverableOrders->where('status', 'packed')->count();
+
+        $totalAvailableDeliveryBatches = $batches->count() + $implicitDeliverableOrders->count();
+
+        $completedOrders = $allOrders->filter(fn ($o) => $o->status === 'completed' && $o->completed_at);
         $avgTurnaroundDays = $completedOrders->count() > 0
             ? round($completedOrders->avg(fn ($o) => $o->created_at->diffInDays($o->completed_at)), 1)
             : null;
+
+        // Recent batch details for visibility in the Production & Delivery Performance card
+        $recentBatches = $schedules->take(6)->map(fn ($s) => [
+            'schedule_id'       => $s->schedule_id,
+            'order_id'          => $s->order_id,
+            'batch_code'        => $s->batch_code ?? "Order #{$s->order_id}",
+            'client_name'       => $s->order?->client?->business_name ?? "Order #{$s->order_id}",
+            'planned_quantity'  => (int) $s->planned_quantity,
+            'priority'          => $s->priority ?? 'normal',
+            'production_status' => $s->production_status,
+            'target_end_date'   => $s->target_end_date?->format('Y-m-d'),
+            'is_overdue'        => (bool) $s->is_overdue,
+        ])->values()->all();
 
         return [
             'capacity'            => ProductionPlanningService::getCapacityOverview(),
             'total_schedules'     => $schedules->count(),
             'completed_schedules' => $completedSchedules->count(),
+            'in_progress_count'   => $inProgressSchedules->count(),
+            'scheduled_count'     => $scheduledOnly->count(),
+            'delayed_count'       => $delayedSchedules->count(),
+            'awaiting_schedule'   => $awaitingScheduleCount,
+            'total_planned_units' => (int) $schedules->where('production_status', '!=', 'cancelled')->sum('planned_quantity'),
+            'completed_units'     => (int) $completedSchedules->sum('planned_quantity'),
             'on_time_rate'        => $completedSchedules->count() > 0
                 ? round(($onTimeCount / $completedSchedules->count()) * 100, 1)
                 : 100.0,
@@ -451,12 +603,14 @@ class AnalyticsService
                 'normal' => (int) ($priorityCounts['normal'] ?? 0),
             ],
             'delivery_batches'    => [
-                'total'     => $batches->count(),
-                'delivered' => $batches->where('delivery_status', 'delivered')->count(),
-                'in_transit'=> $batches->whereIn('delivery_status', ['ready_for_pickup', 'for_delivery'])->count(),
-                'scheduled' => $batches->whereIn('delivery_status', ['scheduled', 'packed'])->count(),
+                'total'            => $totalAvailableDeliveryBatches,
+                'delivered'        => $deliveredCount,
+                'in_transit'       => $inTransitCount,
+                'ready_for_pickup' => $readyForPickupCount,
+                'scheduled'        => $scheduledDeliveryCount,
             ],
             'avg_turnaround_days' => $avgTurnaroundDays,
+            'recent_batches'      => $recentBatches,
         ];
     }
 

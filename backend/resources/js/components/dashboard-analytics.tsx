@@ -45,6 +45,8 @@ interface DashboardAnalyticsProps {
     title?: string;
     description: string;
     periods: ActivityPeriods;
+    customPeriod?: AnalyticsPeriod | null;
+    onClearCustomPeriod?: () => void;
 }
 
 const formatCurrency = (value: number) =>
@@ -77,9 +79,11 @@ export function DashboardAnalytics({
     title = 'ANALYTICS',
     description = 'Business activity and pipeline performance at a glance.',
     periods: analyticsPeriods,
+    customPeriod = null,
+    onClearCustomPeriod,
 }: DashboardAnalyticsProps) {
     const [period, setPeriod] = useState<keyof ActivityPeriods>('monthly');
-    const selected = analyticsPeriods[period] ?? analyticsPeriods.monthly;
+    const selected = customPeriod ?? analyticsPeriods[period] ?? analyticsPeriods.monthly;
     const values = selected.activity ?? [];
 
     const totalInquiries = values.reduce((sum, item) => sum + item.inquiries, 0);
@@ -90,8 +94,8 @@ export function DashboardAnalytics({
         selected.conversionRate !== undefined
             ? `${selected.conversionRate.toFixed(1)}%`
             : totalInquiries > 0
-              ? `${((totalOrders / totalInquiries) * 100).toFixed(1)}%`
-              : '0.0%';
+                ? `${((totalOrders / totalInquiries) * 100).toFixed(1)}%`
+                : '0.0%';
 
     return (
         <section aria-label={title} className="space-y-6">
@@ -109,12 +113,17 @@ export function DashboardAnalytics({
                     aria-label="Analytics period"
                 >
                     {PERIOD_OPTIONS.map(([key, label]) => {
-                        const isActive = period === key;
+                        const isActive = !customPeriod && period === key;
                         return (
                             <button
                                 key={key}
                                 type="button"
-                                onClick={() => setPeriod(key)}
+                                onClick={() => {
+                                    setPeriod(key);
+                                    if (customPeriod && onClearCustomPeriod) {
+                                        onClearCustomPeriod();
+                                    }
+                                }}
                                 className={cn(
                                     'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                                     isActive

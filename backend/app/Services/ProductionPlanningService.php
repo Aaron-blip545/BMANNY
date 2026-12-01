@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Order;
 use App\Models\ProductionSchedule;
+use App\Models\SystemSetting;
 use Carbon\Carbon;
 
 class ProductionPlanningService
@@ -12,6 +13,17 @@ class ProductionPlanningService
 
     public const RUSH_DAYS_THRESHOLD = 3;
     public const HIGH_DAYS_THRESHOLD = 7;
+
+    /**
+     * Resolve the configured daily plant capacity (units/day) from system_settings,
+     * falling back to DEFAULT_DAILY_CAPACITY.
+     */
+    public static function getDailyCapacity(): int
+    {
+        $configured = (int) SystemSetting::getValue('daily_plant_capacity', self::DEFAULT_DAILY_CAPACITY);
+
+        return max(1, $configured ?: self::DEFAULT_DAILY_CAPACITY);
+    }
 
     private const PRIORITY_RANK = [
         'rush'   => 3,
@@ -131,7 +143,7 @@ class ProductionPlanningService
     public static function estimateOrderTimeline(Order $order, ?string $priority = null, ?int $dailyCapacity = null): array
     {
         $priority = $priority ?: ($order->priority ?: 'normal');
-        $dailyCapacity = max(1, (int) ($dailyCapacity ?: self::DEFAULT_DAILY_CAPACITY));
+        $dailyCapacity = max(1, (int) ($dailyCapacity ?: self::getDailyCapacity()));
 
         $orderedQty = InventoryService::parseOrderQuantity($order);
         $productType = InventoryService::resolveOrderProductType($order);
@@ -201,11 +213,13 @@ class ProductionPlanningService
         $delayedCount = $activeSchedules->filter(fn ($s) => $s->production_status === 'delayed' || $s->is_overdue)->count();
         $priorityCount = $activeSchedules->filter(fn ($s) => in_array($s->priority, ['high', 'rush'], true))->count();
 
+        $dailyCapacity = self::getDailyCapacity();
+
         return [
-            'daily_capacity_units' => self::DEFAULT_DAILY_CAPACITY,
+            'daily_capacity_units' => $dailyCapacity,
             'active_schedules'     => $activeSchedules->count(),
             'total_queued_units'   => $totalQueuedUnits,
-            'backlog_days'         => (int) ceil($totalQueuedUnits / self::DEFAULT_DAILY_CAPACITY),
+            'backlog_days'         => (int) ceil($totalQueuedUnits / $dailyCapacity),
             'delayed_schedules'    => $delayedCount,
             'priority_schedules'   => $priorityCount,
         ];

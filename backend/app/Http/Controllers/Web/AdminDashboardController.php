@@ -52,24 +52,52 @@ class AdminDashboardController extends Controller
     {
         $role = $request->user('web')?->role ?? 'admin';
 
+        $fromInput = trim((string) $request->query('from', ''));
+        $toInput = trim((string) $request->query('to', ''));
+        $from = null;
+        $to = null;
+
+        if ($fromInput !== '' || $toInput !== '') {
+            try {
+                $from = $fromInput !== ''
+                    ? Carbon::parse($fromInput)->startOfDay()
+                    : Carbon::parse($toInput)->subDays(29)->startOfDay();
+                $to = $toInput !== ''
+                    ? Carbon::parse($toInput)->endOfDay()
+                    : now()->endOfDay();
+
+                if ($from->gt($to)) {
+                    [$from, $to] = [$to->copy()->startOfDay(), $from->copy()->endOfDay()];
+                }
+            } catch (\Throwable) {
+                $from = null;
+                $to = null;
+            }
+        }
+
         return Inertia::render('admin/analytics', [
             'role'      => $role,
+            'filters'   => [
+                'from' => $from?->format('Y-m-d') ?? '',
+                'to'   => $to?->format('Y-m-d') ?? '',
+            ],
             'analytics' => [
                 'periods'          => $analytics->periods(),
+                'customPeriod'     => ($from && $to) ? $analytics->customPeriod($from, $to) : null,
                 'salesPerformance' => in_array($role, ['admin', 'sales_agent'], true)
-                    ? $analytics->salesPerformance()
+                    ? $analytics->salesPerformance($from, $to)
                     : null,
                 'lostLeads'        => in_array($role, ['admin', 'sales_agent', 'order_manager'], true)
-                    ? $analytics->lostLeadsAnalytics()
+                    ? $analytics->lostLeadsAnalytics($from, $to)
                     : null,
                 'topBuyers'        => in_array($role, ['admin', 'sales_agent'], true)
-                    ? $analytics->topBuyers(8)
+                    ? $analytics->topBuyers(8, $from, $to)
                     : [],
                 'productDemand'    => in_array($role, ['admin', 'product_controller', 'sales_agent'], true)
                     ? $analytics->productDemandAnalytics()
                     : null,
                 'production'       => in_array($role, ['admin', 'order_manager'], true)
-                    ? $analytics->productionAndOrderAnalytics()
+                    ? $analytics->productionAndOrderAnalytics($from, $to)
                     : null,
                 'inventoryRisks'   => in_array($role, ['admin', 'order_manager', 'product_controller'], true)
                     ? $analytics->inventoryRiskAnalytics()

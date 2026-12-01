@@ -7,6 +7,7 @@ use App\Models\DeliveryBatch;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductionSchedule;
+use App\Models\SystemSetting;
 use App\Services\InventoryService;
 use App\Services\NotificationService;
 use App\Services\ProductionPlanningService;
@@ -129,7 +130,7 @@ class OrderManagerController extends Controller
      * Production Schedules & Capacity Planning workspace.
      * GET /production-schedules
      */
-    public function schedules(): Response
+    public function schedules(Request $request): Response
     {
         ProductionPlanningService::syncLeadTimePriorities();
 
@@ -169,7 +170,27 @@ class OrderManagerController extends Controller
             'schedules'         => $schedules,
             'unscheduledOrders' => $unscheduledOrders,
             'capacityOverview'  => ProductionPlanningService::getCapacityOverview(),
+            'canEditCapacity'   => $request->user('web')?->role === 'admin',
         ]);
+    }
+
+    /**
+     * Update the global daily plant production capacity (Admin only).
+     * PATCH /production-schedules/daily-capacity
+     */
+    public function updateDailyCapacity(Request $request)
+    {
+        $validated = $request->validate([
+            'daily_capacity_units' => 'required|integer|min:10|max:100000',
+        ]);
+
+        SystemSetting::setValue(
+            'daily_plant_capacity',
+            $validated['daily_capacity_units'],
+            $request->user('web')?->user_id
+        );
+
+        return back()->with('success', 'Daily plant capacity updated to ' . number_format($validated['daily_capacity_units']) . ' units/day.');
     }
 
     /**
@@ -201,7 +222,7 @@ class OrderManagerController extends Controller
             'production_start_date' => $validated['production_start_date'],
             'target_end_date'       => $validated['target_end_date'],
             'planned_quantity'      => $validated['planned_quantity'],
-            'daily_capacity_units'  => $validated['daily_capacity_units'] ?? ProductionPlanningService::DEFAULT_DAILY_CAPACITY,
+            'daily_capacity_units'  => $validated['daily_capacity_units'] ?? ProductionPlanningService::getDailyCapacity(),
             'priority'              => $effectivePriority,
             'production_status'     => $order->status === 'in_production' ? 'in_progress' : 'scheduled',
             'actual_start_date'     => $order->status === 'in_production' ? now()->toDateString() : null,

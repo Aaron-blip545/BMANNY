@@ -228,6 +228,9 @@ Route::middleware(['backend.auth'])->group(function () {
         Route::get('users/{id}/edit', [UserManagementController::class, 'edit'])->name('users.edit');
         Route::put('users/{id}', [UserManagementController::class, 'update'])->name('users.update');
         Route::patch('users/{id}/toggle-active', [UserManagementController::class, 'toggleActive'])->name('users.toggle-active');
+        Route::patch('production-schedules/daily-capacity', [OrderManagerController::class, 'updateDailyCapacity'])
+            ->middleware('throttle:write')
+            ->name('production-schedules.daily-capacity.update');
     });
 });
 
