@@ -107,6 +107,15 @@ class AdminDashboardController extends Controller
     }
 
     /**
+     * JSON endpoint returning a business client's full order & inquiry history
+     * and most-ordered products breakdown.
+     */
+    public function clientHistory(int $clientId, AnalyticsService $analytics)
+    {
+        return response()->json($analytics->clientHistory($clientId));
+    }
+
+    /**
      * Role-appropriate Reports workspace (CSV & Printable PDF exports).
      */
     public function reports(Request $request, AnalyticsService $analytics): Response

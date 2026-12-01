@@ -1,3 +1,4 @@
+import { ClientHistoryModal } from '@/components/client-history-modal';
 import { DashboardAnalytics, type ActivityPeriods, type AnalyticsPeriod } from '@/components/dashboard-analytics';
 import { NuisanceFlagModal } from '@/components/nuisance-flag-modal';
 import AppLayout from '@/layouts/app-layout';
@@ -205,15 +206,18 @@ const ROLE_META: Record<string, { label: string; desc: string }> = {
         const meta = ROLE_META[role] ?? ROLE_META.admin;
         const breadcrumbs: BreadcrumbItem[] = [{ title: 'Analytics', href: '/analytics' }];
         const [flagDetailClientId, setFlagDetailClientId] = useState<number | null>(null);
+    const [historyClientId, setHistoryClientId] = useState<number | null>(null);
         const [fromDate, setFromDate] = useState(filters?.from ?? '');
         const [toDate, setToDate] = useState(filters?.to ?? '');
 
         const hasDateFilter = Boolean(filters?.from || filters?.to);
 
+        const analyticsPath = typeof window !== 'undefined' ? window.location.pathname : '/analytics';
+
         const applyDateRange = (e: React.FormEvent) => {
             e.preventDefault();
             router.get(
-                '/analytics',
+                analyticsPath,
                 {
                     ...(fromDate ? { from: fromDate } : {}),
                     ...(toDate ? { to: toDate } : {}),
@@ -225,7 +229,7 @@ const ROLE_META: Record<string, { label: string; desc: string }> = {
         const clearDateRange = () => {
             setFromDate('');
             setToDate('');
-            router.get('/analytics', {}, { preserveState: true, preserveScroll: true });
+            router.get(analyticsPath, {}, { preserveState: true, preserveScroll: true });
         };
 
         const { salesPerformance, lostLeads, topBuyers = [], productDemand, production, inventoryRisks } = analytics;
@@ -357,31 +361,45 @@ const ROLE_META: Record<string, { label: string; desc: string }> = {
                                         {topBuyers.length === 0 ? (
                                             <p className="py-6 text-center text-xs text-muted-foreground">No buyer data yet.</p>
                                         ) : (
-                                            <div className="space-y-3">
+                                            <div className="space-y-2.5">
                                                 {topBuyers.map((buyer, idx) => (
-                                                    <div key={buyer.client_id} className="space-y-1">
-                                                        <div className="flex items-center justify-between text-xs">
-                                                            <div className="flex items-center gap-2">
+                                                    <button
+                                                        type="button"
+                                                        key={buyer.client_id}
+                                                        onClick={() => setHistoryClientId(buyer.client_id)}
+                                                        className="group w-full text-left rounded-xl border border-transparent bg-muted/15 p-3 space-y-1.5 transition-all hover:border-blue-500/50 hover:bg-muted/35 cursor-pointer"
+                                                    >
+                                                        <div className="flex items-center justify-between gap-2 text-xs">
+                                                            <div className="flex items-center gap-2 min-w-0">
                                                                 <span className="font-mono font-bold text-muted-foreground">#{idx + 1}</span>
-                                                                <span className="font-bold text-foreground">{buyer.business_name}</span>
+                                                                <span className="font-bold text-foreground group-hover:text-blue-600 dark:group-hover:text-blue-400 truncate">
+                                                                    {buyer.business_name}
+                                                                </span>
                                                                 {buyer.is_likely_next && (
-                                                                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                                                                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300 shrink-0">
                                                                         Likely to Order Next
                                                                     </span>
                                                                 )}
                                                             </div>
-                                                            <span className="font-mono font-bold text-foreground">{peso(buyer.total_spent)}</span>
+                                                            <span className="font-mono font-bold text-foreground shrink-0">
+                                                                {peso(buyer.total_spent)}
+                                                            </span>
                                                         </div>
                                                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                                                             <div
-                                                                className="h-full rounded-full bg-blue-600"
+                                                                className="h-full rounded-full bg-blue-600 transition-all group-hover:bg-blue-500"
                                                                 style={{ width: `${Math.max(6, buyer.score_pct)}%` }}
                                                             />
                                                         </div>
-                                                        <p className="text-[11px] text-muted-foreground">
-                                                            {buyer.order_count} orders · {buyer.inquiry_count} inquiries
-                                                        </p>
-                                                    </div>
+                                                        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                                                            <span>
+                                                                {buyer.order_count} orders · {buyer.inquiry_count} inquiries
+                                                            </span>
+                                                            <span className="font-semibold text-blue-600/90 dark:text-blue-400/90 group-hover:underline">
+                                                                View history →
+                                                            </span>
+                                                        </div>
+                                                    </button>
                                                 ))}
                                             </div>
                                         )}
@@ -837,6 +855,11 @@ const ROLE_META: Record<string, { label: string; desc: string }> = {
                         clientId={flagDetailClientId}
                         onClose={() => setFlagDetailClientId(null)}
                         canToggle={role === 'admin' || role === 'sales_agent'}
+                    />
+
+                    <ClientHistoryModal
+                        clientId={historyClientId}
+                        onClose={() => setHistoryClientId(null)}
                     />
             </AppLayout>
         );

@@ -69,6 +69,8 @@ Route::middleware(['backend.auth'])->group(function () {
             ->name('reports.pdf');
         Route::get('clients/{client_id}/risk-details', [SalesAgentController::class, 'clientRiskDetails'])
             ->name('clients.risk-details');
+        Route::get('clients/{client_id}/history', [AdminDashboardController::class, 'clientHistory'])
+            ->name('clients.history');
     });
 
     Route::middleware(['backend.role:admin'])->get('admin/dashboard', [AdminDashboardController::class, 'index'])

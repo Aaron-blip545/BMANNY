@@ -703,4 +703,168 @@ class AnalyticsService
             ? $from->format('M j') . ' – ' . $to->format('M j, Y')
             : $from->format('M j, Y') . ' – ' . $to->format('M j, Y');
     }
+
+    /**
+     * Full business history for a client: spend summary, most-ordered products,
+     * detailed order history, inquiries, and stored packaging balances.
+     */
+    public function clientHistory(int $clientId): array
+    {
+        $client = \App\Models\BusinessClient::with('user')->findOrFail($clientId);
+
+        $orders = Order::with([
+            'quotation.inquiry.customizations',
+            'items.product',
+            'latestProductionSchedule',
+        ])
+            ->where('client_id', $clientId)
+            ->orderByDesc('created_at')
+            ->get();
+
+        $inquiries = Inquiry::with(['customizations', 'quotation'])
+            ->where('client_id', $clientId)
+            ->orderByDesc('created_at')
+            ->get();
+
+        $balances = ClientPackagingBalance::where('client_id', $clientId)
+            ->orderByDesc('remaining_pouches')
+            ->get();
+
+        $nonCancelledOrders = $orders->where('status', '!=', 'cancelled');
+        $totalSpent = (float) $nonCancelledOrders->sum('total_amount');
+        $activeOrdersCount = $nonCancelledOrders->whereNotIn('status', ['completed'])->count();
+        $completedOrdersCount = $nonCancelledOrders->where('status', 'completed')->count();
+        $cancelledOrdersCount = $orders->where('status', 'cancelled')->count();
+
+        $totalPaid = (float) $nonCancelledOrders->sum(function ($o) {
+            $paid = 0.0;
+            if ($o->initial_payment_verified_at) {
+                $paid += (float) ($o->initial_payment_amount ?? 0);
+            }
+            if ($o->balance_payment_verified_at) {
+                $paid += (float) ($o->balance_payment_amount ?? 0);
+            }
+            return $paid;
+        });
+
+        $outstandingBalance = (float) $nonCancelledOrders
+            ->whereNull('balance_payment_verified_at')
+            ->sum('balance_payment_amount');
+
+        // Aggregate Most Ordered Products / Customizations across non-cancelled orders
+        $productAgg = [];
+        $orderRows = [];
+
+        foreach ($orders as $order) {
+            $qty = InventoryService::parseOrderQuantity($order);
+            $firstCustom = $order->quotation?->inquiry?->customizations?->first();
+            $firstItem = $order->items->first();
+
+            $productName = trim((string) (
+                $firstCustom?->customization_type
+                ?: $firstItem?->product?->name
+                ?: $order->quotation?->item_details
+                ?: $order->quotation?->inquiry?->subject
+                ?: "Order #{$order->order_id}"
+            ));
+            // Trim trailing " x 300 units" style suffixes for cleaner grouping
+            $groupName = trim((string) preg_replace('/\s*(?:x\s*\d[\d,]*\s*(?:units?|pcs?|boxes?|bottles?)?|\(\d[\d,]*\s*(?:units?|pcs?|boxes?|bottles?)\))\s*$/i', '', $productName));
+            if ($groupName === '') {
+                $groupName = $productName;
+            }
+
+            if ($order->status !== 'cancelled') {
+                $key = strtolower($groupName);
+                if (! isset($productAgg[$key])) {
+                    $productAgg[$key] = [
+                        'name'            => $groupName,
+                        'order_count'     => 0,
+                        'total_units'     => 0,
+                        'total_spent'     => 0.0,
+                        'last_ordered_at' => $order->created_at?->format('Y-m-d'),
+                    ];
+                }
+                $productAgg[$key]['order_count']++;
+                $productAgg[$key]['total_units'] += $qty;
+                $productAgg[$key]['total_spent'] = round($productAgg[$key]['total_spent'] + (float) $order->total_amount, 2);
+            }
+
+            $paymentStatus = 'Pending';
+            if ($order->initial_payment_verified_at && ($order->balance_payment_verified_at || (float) ($order->balance_payment_amount ?? 0) <= 0)) {
+                $paymentStatus = 'Fully Paid';
+            } elseif ($order->initial_payment_verified_at) {
+                $paymentStatus = '50% Down Verified';
+            }
+
+            $orderRows[] = [
+                'order_id'                  => $order->order_id,
+                'product_summary'           => $productName,
+                'package'                   => $firstCustom?->selected_package ? ucfirst($firstCustom->selected_package) : null,
+                'quantity'                  => $qty,
+                'total_amount'              => (float) $order->total_amount,
+                'status'                    => $order->status,
+                'priority'                  => $order->priority ?? 'normal',
+                'payment_status'            => $paymentStatus,
+                'batch_code'                => $order->latestProductionSchedule?->batch_code,
+                'created_at'                => $order->created_at?->format('Y-m-d'),
+                'estimated_completion_date' => $order->estimated_completion_date?->format('Y-m-d'),
+                'completed_at'              => $order->completed_at?->format('Y-m-d'),
+            ];
+        }
+
+        $mostOrdered = collect($productAgg)
+            ->sortByDesc(fn ($row) => [$row['order_count'], $row['total_units'], $row['total_spent']])
+            ->values()
+            ->all();
+
+        $inquiryRows = $inquiries->map(fn ($inq) => [
+            'inquiry_id'    => $inq->inquiry_id,
+            'subject'       => $inq->subject ?: 'Product Inquiry',
+            'status'        => $inq->cancelled_at ? 'cancelled' : $inq->status,
+            'inquiry_type'  => $inq->inquiry_type ?? 'new',
+            'quoted_amount' => $inq->quotation ? (float) $inq->quotation->total_amount : null,
+            'created_at'    => $inq->created_at?->format('Y-m-d'),
+        ])->values()->all();
+
+        $balanceRows = $balances->map(fn ($b) => [
+            'balance_id'        => $b->balance_id,
+            'brand_name'        => $b->brand_name,
+            'package_slug'      => $b->package_slug,
+            'remaining_pouches' => (int) $b->remaining_pouches,
+            'total_pouches'     => (int) $b->total_pouches,
+            'status'            => $b->status,
+            'expires_at'        => $b->expires_at?->format('Y-m-d'),
+        ])->values()->all();
+
+        return [
+            'client' => [
+                'client_id'           => $client->client_id,
+                'business_name'       => $client->business_name,
+                'contact_person'      => $client->contact_person,
+                'contact_number'      => $client->contact_number,
+                'email'               => $client->user?->email,
+                'address'             => $client->address,
+                'is_flagged_nuisance' => (bool) $client->is_flagged_nuisance,
+                'member_since'        => $client->created_at?->format('M Y'),
+            ],
+            'summary' => [
+                'total_spent'         => round($totalSpent, 2),
+                'total_paid'          => round($totalPaid, 2),
+                'outstanding_balance' => round($outstandingBalance, 2),
+                'total_orders'        => $nonCancelledOrders->count(),
+                'active_orders'       => $activeOrdersCount,
+                'completed_orders'    => $completedOrdersCount,
+                'cancelled_orders'    => $cancelledOrdersCount,
+                'total_inquiries'     => $inquiries->count(),
+                'avg_order_value'     => $nonCancelledOrders->count() > 0
+                    ? round($totalSpent / $nonCancelledOrders->count(), 2)
+                    : 0.0,
+                'last_order_date'     => $nonCancelledOrders->first()?->created_at?->format('Y-m-d'),
+            ],
+            'most_ordered'       => $mostOrdered,
+            'orders'             => $orderRows,
+            'inquiries'          => $inquiryRows,
+            'packaging_balances' => $balanceRows,
+        ];
+    }
 }
